@@ -49,23 +49,46 @@
     <!-- Карта зала — на светлой бумажной полосе во всю ширину -->
     <section class="band-paper" id="hallBand">
     <div class="eyebrow lined">Живая карта</div>
-    <div class="block-title">Карта зала</div>
-    <div class="page-hint">Нажмите на стол, чтобы увидеть информацию и забронировать</div>
+    <div class="block-title">Выберите стол</div>
+    <div class="page-hint">Укажите гостей, дату и время — на плане подсветятся столы, которые свободны именно тогда</div>
 
-    <!-- Сводка: сколько столов в каком статусе -->
-    <div class="hall-stats" id="hallStats"></div>
-
-    <div class="layout">
-      <div class="hall-wrap">
-        <!-- .hall-view — окно, в котором схема сжимается на узком экране -->
-        <div class="hall-view" id="hallView">
-          <div class="hall" id="hall"></div>
+    <!-- Параметры брони: сначала «кто и когда», потом стол — как у OpenTable и Resy -->
+    <div class="fp-bar" id="fpBar">
+      <div class="fp-group">
+        <div class="fp-label">Гостей</div>
+        <div class="fp-stepper">
+          <button type="button" id="gMinus" aria-label="Меньше гостей">−</button>
+          <span id="gCount">2</span>
+          <button type="button" id="gPlus" aria-label="Больше гостей">+</button>
         </div>
+      </div>
+      <div class="fp-group fp-grow">
+        <div class="fp-label">Дата</div>
+        <div class="fp-chips" id="dateChips"></div>
+      </div>
+      <div class="fp-group fp-full">
+        <div class="fp-label">Время</div>
+        <div class="fp-chips fp-scrollx" id="timeChips"></div>
+      </div>
+    </div>
+
+    <div class="fp-toolbar">
+      <div class="fp-chips" id="zoneChips"></div>
+      <div class="fp-summary" id="fpSummary"></div>
+    </div>
+
+    <div class="layout fp-layout">
+      <div class="hall-wrap">
+        <div class="fp-scroll" id="fpScroll">
+          <div class="fp-host" id="fpHost"></div>
+        </div>
+        <div class="fp-swipe">Листайте план в стороны</div>
         <div class="legend" id="legend"></div>
       </div>
 
-      <div class="panel" id="panel"></div>
+      <div class="panel fp-panel" id="panel"></div>
     </div>
+    <div class="fp-tooltip" id="fpTooltip" role="tooltip"></div>
     </section>
 
     <!-- ================= МЕНЮ ================= -->
@@ -112,6 +135,7 @@
 
   <script src="venues.js"></script>
   <script src="app.js"></script>
+  <script src="floorplan.js"></script>
   <script>
     /* ========================================================================
        СТРАНИЦА ЗАВЕДЕНИЯ — КАРТА ЗАЛА
@@ -395,185 +419,391 @@
     }
 
 
-    var hall     = document.getElementById('hall');
-    var hallView = document.getElementById('hallView');
+    /* ========================================================================
+       ЖИВАЯ КАРТА ЗАЛА И ВЫБОР СТОЛА
+       ------------------------------------------------------------------------
+       Порядок как у OpenTable / Resy / SevenRooms: гость сначала говорит,
+       сколько их и когда, а план показывает, какие столы свободны именно
+       в это время. Сверху — уникальное для Orын: сам стол выбирается на
+       настоящем плане (форма стола, диваны, окна, бар).
+
+       Пока без сервера: «чужие» брони на другие часы генерируются
+       детерминированно (одинаково при каждом заходе), «сейчас» берётся из
+       status/minutes в venues.js. Когда появится backend, заменить надо
+       только функцию busyIntervals().
+       ======================================================================== */
+    var fpHost   = document.getElementById('fpHost');
     var panel    = document.getElementById('panel');
-    var selectedEl = null;               // подсвеченный сейчас стол
+    var tooltip  = document.getElementById('fpTooltip');
+    var cfg      = venue.booking || {};
+    var STEP     = cfg.step || 30;
+    var VISIT    = 105;          // сколько в среднем длится визит, минут
+    var MAX_TABLE = Math.max.apply(null, venue.hall.tables.map(function (t) { return t.seats; }));
+
+    function toMin(t) { var p = String(t).split(':'); return Number(p[0]) * 60 + Number(p[1]); }
+    function toStr(m) { return String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
+    function nowMin() { var d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
+    function addDays(iso, n) {
+      var p = iso.split('-'), d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]) + n);
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function weekday(iso) {
+      var p = iso.split('-');
+      return ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'][new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getDay()];
+    }
+
+    var OPEN = toMin(cfg.timeFrom || '10:00'), CLOSE = toMin(cfg.timeTo || '23:00');
+
+    var state = { guests: 2, date: todayISO(), time: null, zone: 'all', selected: null };
 
 
-    /* ------------------------------------------------------------------------
-       1. РАЗМЕР ЗАЛА
-       ------------------------------------------------------------------------ */
-    hall.style.width  = venue.hall.width + 'px';
-    hall.style.height = venue.hall.height + 'px';
+    /* ---------------- 1. Слоты времени ---------------- */
+    function slotsFor(date) {
+      var list = buildTimeList(cfg.timeFrom || '10:00', cfg.timeTo || '23:00', STEP);
+      if (date !== todayISO()) return list;
+      var now = nowMin();
+      var out = list.filter(function (t) { return toMin(t) >= now + 15; });
+      if (now >= OPEN && now <= CLOSE) out.unshift('now');   // «Сейчас» — живые статусы
+      return out;
+    }
+    function slotMin(time) { return time === 'now' ? nowMin() : toMin(time); }
+    function slotText(time) { return time === 'now' ? 'сейчас' : 'в ' + time; }
+    function dateText(date) {
+      if (date === todayISO()) return 'сегодня';
+      if (date === addDays(todayISO(), 1)) return 'завтра';
+      return weekday(date) + ', ' + prettyDate(date);
+    }
 
-    /* Ставит элемент по координатам из данных.
-       В данных может быть top или bottom, left или right — что указано, то и применяем. */
-    function place(el, data) {
-      ['top', 'bottom', 'left', 'right'].forEach(function (side) {
-        if (data[side] !== undefined) el.style[side] = data[side] + 'px';
+
+    /* ---------------- 2. Кто занял стол и когда ---------------- */
+    function rand(str) {               // число 0…1, одинаковое для одной строки
+      var h = 2166136261;
+      for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+      return (h >>> 0) / 4294967296;
+    }
+
+    /* Интервалы [начало, конец) в минутах, когда стол недоступен в эту дату */
+    function busyIntervals(t, date) {
+      var list = [], key = venue.id + t.id + date;
+      if (rand(key + 'L') < 0.30) { var l = 12 * 60 + 30 + Math.floor(rand(key + 'l') * 4) * 30; list.push([l, l + VISIT]); }
+      if (rand(key + 'E') < 0.42) { var e = 18 * 60 + Math.floor(rand(key + 'e') * 6) * 30;      list.push([e, e + VISIT]); }
+      if (rand(key + 'N') < 0.18) { var n = 21 * 60 + 30 + Math.floor(rand(key + 'n') * 2) * 30; list.push([n, n + VISIT]); }
+
+      if (date === todayISO()) {
+        var now = nowMin();
+        list = list.filter(function (iv) { return iv[0] > now + 60; }); // прошлые демо-брони не мешают «сейчас»
+        if (t.status === 'busy')     list.push([now - (t.minutes || 0), now + Math.max(20, VISIT - (t.minutes || 0))]);
+        if (t.status === 'soon')     list.push([now - 60, now + (t.minutes || 10)]);
+        if (t.status === 'reserved') list.push([now + 20, now + 20 + VISIT]);
+      }
+      /* Заявки, которые гость оставил на этой странице */
+      bookings.forEach(function (b) {
+        if (b.tableId === t.id && b.date === date) { var s = toMin(b.time); list.push([s, s + VISIT]); }
+      });
+      return list;
+    }
+
+    /* Свободен ли стол, если сесть в start и посидеть VISIT минут */
+    function freeAt(t, date, start) {
+      return busyIntervals(t, date).every(function (iv) { return start + VISIT <= iv[0] || start >= iv[1]; });
+    }
+
+    function minGuests(t) { return t.shape === 'stool' ? 1 : (t.min || Math.max(1, t.seats - 2)); }
+    function maxGuests(t) { return t.shape === 'stool' ? 2 : t.seats; }
+    function fits(t, g)   { return g >= minGuests(t) && g <= maxGuests(t); }
+    function capacityText(t) {
+      if (t.shape === 'stool') return '1–2 места у стойки';
+      var a = minGuests(t), b = maxGuests(t);
+      return (a === b ? b : a + '–' + b) + ' ' + guestWord(b);
+    }
+
+    /* Состояние стола для выбранных гостей / даты / времени */
+    function tableState(t) {
+      var dim = state.zone !== 'all' && t.zone !== state.zone;
+      if (!fits(t, state.guests)) return { cls: 'unfit', dim: dim };
+      var isNow = state.time === 'now' && state.date === todayISO();
+      if (isNow && t.status === 'busy') return { cls: 'busy', badge: t.minutes + ' мин', dim: dim };
+      if (isNow && t.status === 'soon') return { cls: 'soon', badge: '~' + t.minutes + ' мин', dim: dim };
+      return { cls: freeAt(t, state.date, slotMin(state.time)) ? 'free' : 'reserved', dim: dim };
+    }
+
+    function availableCount(date, time) {
+      var start = slotMin(time);
+      return venue.hall.tables.filter(function (t) {
+        return fits(t, state.guests) && (state.zone === 'all' || t.zone === state.zone) &&
+               freeAt(t, date, start) && !(time === 'now' && (t.status === 'busy' || t.status === 'soon'));
+      }).length;
+    }
+
+
+    /* ---------------- 3. Панель параметров ---------------- */
+    var gCount = document.getElementById('gCount');
+    document.getElementById('gMinus').addEventListener('click', function () { setGuests(state.guests - 1); });
+    document.getElementById('gPlus').addEventListener('click', function () { setGuests(state.guests + 1); });
+    function setGuests(n) {
+      state.guests = Math.max(1, Math.min(cfg.maxGuests || 12, n));
+      update();
+    }
+
+    function renderDates() {
+      var html = '';
+      for (var i = 0; i < 7; i++) {
+        var d = addDays(todayISO(), i);
+        var empty = slotsFor(d).length === 0;
+        var title = i === 0 ? 'Сегодня' : i === 1 ? 'Завтра' : weekday(d) + ' ' + Number(d.split('-')[2]);
+        html += '<button type="button" class="fp-chip' + (d === state.date ? ' on' : '') + '" data-date="' + d + '"' +
+                (empty ? ' disabled title="Сегодня уже не принимаем брони"' : '') + '>' + title + '</button>';
+      }
+      var host = document.getElementById('dateChips');
+      host.innerHTML = html;
+      host.querySelectorAll('[data-date]').forEach(function (b) {
+        b.addEventListener('click', function () { state.date = b.getAttribute('data-date'); state.time = null; update(); });
+      });
+    }
+
+    function renderTimes() {
+      var slots = slotsFor(state.date);
+      if (!state.time || slots.indexOf(state.time) === -1) {
+        /* По умолчанию: «сейчас», иначе первый слот с 19:00, иначе первый вообще */
+        state.time = slots.indexOf('now') !== -1 ? 'now'
+                   : (slots.filter(function (t) { return t >= '19:00'; })[0] || slots[0]);
+      }
+      var host = document.getElementById('timeChips');
+      host.innerHTML = slots.map(function (t) {
+        var n = availableCount(state.date, t);
+        return '<button type="button" class="fp-chip fp-time' + (t === state.time ? ' on' : '') + (n ? '' : ' none') + '" data-time="' + t + '">' +
+                 (t === 'now' ? '<span class="fp-live"></span>Сейчас' : t) +
+                 '<small>' + (n ? n + ' ' + plural(n, 'стол', 'стола', 'столов') : 'нет мест') + '</small>' +
+               '</button>';
+      }).join('');
+      host.querySelectorAll('[data-time]').forEach(function (b) {
+        b.addEventListener('click', function () { state.time = b.getAttribute('data-time'); update(); });
+      });
+      var active = host.querySelector('.on');
+      if (active) host.scrollLeft = Math.max(0, active.offsetLeft - host.clientWidth / 2 + active.offsetWidth / 2);
+    }
+
+    function plural(n, one, few, many) {
+      var l = n % 10, t = n % 100;
+      if (t >= 11 && t <= 14) return many;
+      if (l === 1) return one;
+      if (l >= 2 && l <= 4) return few;
+      return many;
+    }
+
+    /* Фильтр зон — из самих столов: zone → как зону называют гостю */
+    var zoneNames = {};
+    venue.hall.tables.forEach(function (t) { if (t.zone && !zoneNames[t.zone]) zoneNames[t.zone] = t.view; });
+    function renderZones() {
+      var keys = ['all'].concat(Object.keys(zoneNames));
+      var host = document.getElementById('zoneChips');
+      host.innerHTML = keys.map(function (z) {
+        return '<button type="button" class="fp-chip fp-zone' + (z === state.zone ? ' on' : '') + '" data-zone="' + z + '">' +
+               (z === 'all' ? 'Весь зал' : esc(zoneNames[z])) + '</button>';
+      }).join('');
+      host.querySelectorAll('[data-zone]').forEach(function (b) {
+        b.addEventListener('click', function () { state.zone = b.getAttribute('data-zone'); update(); });
       });
     }
 
 
-    /* ------------------------------------------------------------------------
-       2. ДЕКОР: касса, бар, люстра
-       ------------------------------------------------------------------------ */
-    (venue.hall.decor || []).forEach(function (item) {
-      var el = document.createElement('div');
-      el.className = 'decor' + (item.shape === 'round' ? ' round' : '');
-      if (item.width)  el.style.width  = item.width + 'px';
-      if (item.height) el.style.height = item.height + 'px';
-      place(el, item);
-      el.textContent = item.text;
-      hall.appendChild(el);
-    });
+    /* ---------------- 4. План и подсказка ---------------- */
+    var STATE_TEXT = {
+      free: 'Свободен', busy: 'Занят', soon: 'Скоро освободится',
+      reserved: 'Забронирован', unfit: 'Не подходит по числу гостей'
+    };
 
+    var tip = {
+      show: function (t, st, e) {
+        tooltip.innerHTML = '<b>Стол ' + esc(t.id) + '</b> · ' + esc(t.view) +
+          '<br>' + esc(Floorplan.seatingText(t)) + ' · ' + capacityText(t) +
+          '<br><span class="fp-tip-st st-' + st.cls + '">' + STATE_TEXT[st.cls] +
+          (st.cls === 'free' ? ' ' + slotText(state.time) : '') + '</span>';
+        tooltip.classList.add('open');
+        tip.move(e);
+      },
+      move: function (e) {
+        tooltip.style.left = Math.min(window.innerWidth - tooltip.offsetWidth - 12, e.clientX + 16) + 'px';
+        tooltip.style.top = (e.clientY + 18) + 'px';
+      },
+      hide: function () { tooltip.classList.remove('open'); }
+    };
 
-    /* ------------------------------------------------------------------------
-       3. ПОДПИСИ ЗОН
-       ------------------------------------------------------------------------ */
-    (venue.hall.zones || []).forEach(function (zone) {
-      var el = document.createElement('div');
-      el.className = 'zone-label';
-      place(el, zone);
-      el.textContent = zone.text;
-      hall.appendChild(el);
-    });
-
-
-    /* ------------------------------------------------------------------------
-       4. СТОЛЫ
-       ------------------------------------------------------------------------ */
-    venue.hall.tables.forEach(function (table) {
-      var el = document.createElement('div');
-      el.className = 'table ' + table.status + (table.type === 'seat' ? ' seat' : '');
-      place(el, table);
-      el.textContent = table.id;
-
-      /* Таймер под занятым столом: сколько минут занят / через сколько освободится */
-      if (table.minutes !== undefined) {
-        var timer = document.createElement('div');
-        timer.className = 'timer';
-        timer.textContent = (table.status === 'soon' ? '~' : '') + table.minutes + ' мин';
-        el.appendChild(timer);
-      }
-
-      el.addEventListener('click', function () { selectTable(table, el); });
-
-      table._el = el;   // запоминаем элемент — пригодится для «найти похожий»
-      hall.appendChild(el);
-    });
-
-
-    /* ------------------------------------------------------------------------
-       5. ВЫБОР СТОЛА И ПАНЕЛЬ СПРАВА
-       ------------------------------------------------------------------------ */
-    function selectTable(table, el) {
-      if (selectedEl) selectedEl.classList.remove('selected');
-      el.classList.add('selected');
-      selectedEl = el;
-
-      var status = tableStatuses[table.status];
-
-      /* Строка про таймер — своя для «занят» и для «скоро освободится» */
-      var timeRow = '';
-      if (table.minutes !== undefined) {
-        timeRow = table.status === 'soon'
-          ? '<div class="row">Освободится примерно через <b>' + table.minutes + ' мин</b></div>'
-          : '<div class="row">Занят уже <b>' + table.minutes + ' мин</b></div>';
-      }
-
-      panel.innerHTML =
-        '<h3>Стол ' + esc(table.id) + '</h3>' +
-        '<div class="status-badge" style="background-color:' + status.color + '">' + status.label + '</div>' +
-        '<div class="row">Мест: <b>' + table.seats + '</b></div>' +
-        '<div class="row">Зона: <b>' + esc(table.view) + '</b></div>' +
-        timeRow +
-        '<button class="btn" id="tableAction"' + (table.status === 'reserved' ? ' disabled' : '') + '>' +
-          status.action +
-        '</button>';
-
-      document.getElementById('tableAction').addEventListener('click', function () {
-        if (status.can) {
-          openBooking(table);        // свободен или скоро освободится → форма брони
-        } else if (table.status === 'busy') {
-          findSimilar(table);        // занят → предлагаем похожий свободный
+    function drawPlan() {
+      Floorplan.render(fpHost, venue.hall, {
+        state: tableState,
+        zone: state.zone,
+        selectedId: state.selected ? state.selected.id : null,
+        onSelect: function (t) { state.selected = t; tip.hide(); update(true); },
+        tooltip: window.matchMedia('(hover: hover)').matches ? tip : null,
+        ariaLabel: function (t, st) {
+          return 'Стол ' + t.id + ', ' + t.view + ', ' + capacityText(t) + ', ' + STATE_TEXT[st.cls].toLowerCase();
         }
       });
+    }
 
-      /* На телефоне панель находится под схемой — подкручиваем к ней,
-         иначе после клика кажется, что ничего не произошло. */
-      if (window.innerWidth <= 900) {
+
+    /* ---------------- 5. Панель справа ---------------- */
+    function whenText() { return dateText(state.date) + ', ' + (state.time === 'now' ? 'сейчас' : state.time); }
+
+    /* Ближайшее время, когда стол свободен в выбранную дату */
+    function freeSlotsFor(t) {
+      return slotsFor(state.date).filter(function (s) {
+        return s !== 'now' && freeAt(t, state.date, toMin(s));
+      });
+    }
+
+    /* Похожие свободные столы: та же зона, потом любые подходящие */
+    function similarTables(t) {
+      var start = slotMin(state.time);
+      var ok = venue.hall.tables.filter(function (x) {
+        return x !== t && fits(x, state.guests) && freeAt(x, state.date, start) &&
+               !(state.time === 'now' && (x.status === 'busy' || x.status === 'soon'));
+      });
+      ok.sort(function (a, b) { return (a.zone === t.zone ? 0 : 1) - (b.zone === t.zone ? 0 : 1); });
+      return ok.slice(0, 4);
+    }
+
+    /* Время для формы: «сейчас» → ближайший шаг сетки */
+    function bookingTime(extraMin) {
+      var m = slotMin(state.time) + (extraMin || 0);
+      if (state.time === 'now' || extraMin) m = Math.ceil(m / STEP) * STEP;
+      return toStr(m);
+    }
+
+    function renderPanel() {
+      var t = state.selected;
+      var html;
+
+      if (!t) {
+        var best = similarTables({ zone: null });
+        html =
+          '<div class="fp-eyebrow">' + esc(capitalize(whenText())) + ' · ' + state.guests + ' ' + guestWord(state.guests) + '</div>' +
+          '<h3>Выберите стол</h3>' +
+          '<div class="hint">Зелёные столы на плане свободны на это время. Нажмите на стол — покажу, как там сидят и чем он хорош.</div>';
+        if (state.guests > MAX_TABLE) {
+          html += '<div class="fp-note">Для компании от ' + (MAX_TABLE + 1) + ' человек сдвинем столы — оставьте заявку, администратор подберёт место.</div>';
+        } else if (best.length) {
+          html += '<div class="fp-sub">Свободно сейчас на плане</div><div class="fp-alt">' +
+            best.map(function (x) { return '<button type="button" class="fp-chip" data-pick="' + esc(x.id) + '">' + esc(x.id) + ' · ' + esc(x.view) + '</button>'; }).join('') + '</div>';
+        }
+        html += '<button class="btn btn-ghost" type="button" id="fpAnyTable">Забронировать без выбора стола</button>';
+        panel.innerHTML = html;
+        bindPanel();
+        return;
+      }
+
+      var st = tableState(t);
+      var color = st.cls === 'unfit' ? 'var(--muted)' : (tableStatuses[st.cls] || {}).color;
+      var badge = {
+        free: state.time === 'now' ? 'Свободен сейчас' : 'Свободен ' + slotText(state.time),
+        busy: 'Занят · ' + t.minutes + ' мин',
+        soon: 'Освободится через ~' + t.minutes + ' мин',
+        reserved: 'Занят на это время',
+        unfit: 'Стол на ' + capacityText(t)
+      }[st.cls];
+
+      html =
+        '<div class="fp-eyebrow">' + esc(t.view) + '</div>' +
+        '<h3>Стол ' + esc(t.id) + '</h3>' +
+        '<div class="status-badge" style="background-color:' + color + '">' + esc(badge) + '</div>' +
+        '<div class="row">Посадка: <b>' + esc(Floorplan.seatingText(t)) + '</b></div>' +
+        '<div class="row">Вместимость: <b>' + capacityText(t) + '</b></div>' +
+        (t.tags && t.tags.length ? '<div class="fp-tags">' + t.tags.map(function (x) { return '<span>' + esc(x) + '</span>'; }).join('') + '</div>' : '');
+
+      if (st.cls === 'free') {
+        if (t.shape === 'stool' && state.guests === 2) html += '<div class="fp-note">Посадим вас на два соседних места у стойки.</div>';
+        html += '<button class="btn" type="button" id="fpBook">Забронировать · ' + esc(whenText()) + '</button>';
+      } else if (st.cls === 'soon') {
+        html += '<div class="fp-note">Можно забронировать на ' + bookingTime(t.minutes) + ' — стол как раз освободится.</div>' +
+                '<button class="btn" type="button" id="fpBookSoon">Забронировать на ' + bookingTime(t.minutes) + '</button>';
+      } else if (st.cls === 'unfit') {
+        html += '<div class="fp-note">Вас ' + state.guests + ' — для этого стола нужно ' + capacityText(t) + '.</div>';
+      }
+
+      if (st.cls !== 'free' && st.cls !== 'unfit') {
+        var slots = freeSlotsFor(t).slice(0, 5);
+        if (slots.length) {
+          html += '<div class="fp-sub">Этот стол свободен ' + dateText(state.date) + ' в</div><div class="fp-alt">' +
+            slots.map(function (s) { return '<button type="button" class="fp-chip" data-time="' + s + '">' + s + '</button>'; }).join('') + '</div>';
+        }
+      }
+      if (st.cls !== 'free') {
+        var sim = similarTables(t);
+        if (sim.length) {
+          html += '<div class="fp-sub">Похожие свободные ' + slotText(state.time) + '</div><div class="fp-alt">' +
+            sim.map(function (x) { return '<button type="button" class="fp-chip" data-pick="' + esc(x.id) + '">' + esc(x.id) + ' · ' + esc(x.view) + '</button>'; }).join('') + '</div>';
+        }
+      }
+      html += '<button class="btn btn-ghost fp-any" type="button" id="fpAnyTable">Без выбора стола</button>';
+      panel.innerHTML = html;
+      bindPanel();
+    }
+
+    function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+    function bindPanel() {
+      var preset = function (time) { return { date: state.date, time: time, guests: state.guests }; };
+      var b1 = document.getElementById('fpBook');
+      if (b1) b1.addEventListener('click', function () { openBooking(state.selected, preset(bookingTime())); });
+      var b2 = document.getElementById('fpBookSoon');
+      if (b2) b2.addEventListener('click', function () { openBooking(state.selected, preset(bookingTime(state.selected.minutes))); });
+      var b3 = document.getElementById('fpAnyTable');
+      if (b3) b3.addEventListener('click', function () { openBooking(null, preset(bookingTime())); });
+      panel.querySelectorAll('[data-time]').forEach(function (b) {
+        b.addEventListener('click', function () { state.time = b.getAttribute('data-time'); update(); });
+      });
+      panel.querySelectorAll('[data-pick]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var id = b.getAttribute('data-pick');
+          state.selected = venue.hall.tables.filter(function (x) { return x.id === id; })[0];
+          update(true);
+        });
+      });
+    }
+
+
+    /* ---------------- 6. Сводка и легенда ---------------- */
+    function renderSummary() {
+      var fitting = venue.hall.tables.filter(function (t) {
+        return fits(t, state.guests) && (state.zone === 'all' || t.zone === state.zone);
+      }).length;
+      var free = availableCount(state.date, state.time);
+      document.getElementById('fpSummary').innerHTML = state.guests > MAX_TABLE
+        ? 'Большая компания — сдвинем столы по заявке'
+        : '<b>' + free + '</b> из ' + fitting + ' подходящих столов свободно ' + esc(whenText());
+    }
+
+    var legend = document.getElementById('legend');
+    legend.innerHTML = ['free', 'soon', 'busy', 'reserved'].map(function (key) {
+      return '<span><span class="dot ' + key + '"></span>' + tableStatuses[key].label.toLowerCase() + '</span>';
+    }).join('') + '<span><span class="dot fp-dot-unfit"></span>не подходит по числу гостей</span>';
+
+
+    /* ---------------- 7. Всё вместе ---------------- */
+    function update(scrollToPanel) {
+      gCount.textContent = state.guests;
+      document.getElementById('gMinus').disabled = state.guests <= 1;
+      document.getElementById('gPlus').disabled = state.guests >= (cfg.maxGuests || 12);
+      if (slotsFor(state.date).length === 0) state.date = addDays(todayISO(), 1);
+      renderDates();
+      renderTimes();
+      renderZones();
+      drawPlan();
+      renderPanel();
+      renderSummary();
+      if (scrollToPanel && window.innerWidth <= 900) {
         panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
     }
 
-    /* Ищем свободный стол: сначала в той же зоне с тем же числом мест,
-       иначе — любой свободный, куда поместится столько же гостей. */
-    function findSimilar(table) {
-      var free = venue.hall.tables.filter(function (t) { return t.status === 'free'; });
+    /* Гость отправил заявку — стол сразу становится занятым на это время */
+    window.onBookingCreated = function () { update(); };
 
-      var match = free.filter(function (t) { return t.view === table.view && t.seats === table.seats; })[0]
-               || free.filter(function (t) { return t.seats >= table.seats; })[0];
+    update();
 
-      if (!match) {
-        panel.innerHTML = '<h3>Свободных столов нет</h3>' +
-          '<div class="hint">Сейчас все столы заняты. Оставьте заявку — администратор предложит время.</div>' +
-          '<button class="btn" style="margin-top:14px" onclick="openBooking(null)">Оставить заявку</button>';
-        return;
-      }
-
-      selectTable(match, match._el);
-      match._el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-
-
-    /* ------------------------------------------------------------------------
-       6. ЛЕГЕНДА И СВОДКА — строятся из tableStatuses, а не вручную
-       ------------------------------------------------------------------------ */
-    var legend = document.getElementById('legend');
-    var stats  = document.getElementById('hallStats');
-
-    Object.keys(tableStatuses).forEach(function (key) {
-      var status = tableStatuses[key];
-
-      legend.innerHTML += '<span><span class="dot ' + key + '"></span>' + status.label.toLowerCase() + '</span>';
-
-      var count = venue.hall.tables.filter(function (t) { return t.status === key; }).length;
-      stats.innerHTML += '<div class="stat"><b>' + count + '</b>' + status.plural + '</div>';
-    });
-
-
-    /* ------------------------------------------------------------------------
-       7. АДАПТИВ: сжимаем схему целиком, если она не влезает в экран
-       ------------------------------------------------------------------------
-       Схема нарисована в пикселях (720×480). Вместо пересчёта координат под
-       каждый экран мы сжимаем весь блок через transform: scale().
-       Поэтому в venues.js координаты можно оставить как есть.
-       ------------------------------------------------------------------------ */
-    function fitHall() {
-      /* offsetWidth — реальная ширина с рамкой; transform на неё не влияет */
-      var scale = Math.min(1, hallView.clientWidth / hall.offsetWidth);
-      hall.style.transform = 'scale(' + scale + ')';
-      /* Схема сжалась, но место в потоке занимает прежнее — задаём высоту вручную */
-      hallView.style.height = (hall.offsetHeight * scale) + 'px';
-    }
-
-    fitHall();
-    window.addEventListener('resize', fitHall);
-
-
-    /* ------------------------------------------------------------------------
-       8. ПОДСКАЗКА В ПАНЕЛИ ДО ПЕРВОГО КЛИКА
-       ------------------------------------------------------------------------ */
-    panel.innerHTML =
-      '<h3>Выберите стол</h3>' +
-      '<div class="hint">Нажмите на любой стол на схеме — покажу статус, вместимость и зону. ' +
-      'Свободный стол можно забронировать сразу.</div>' +
-      '<button class="btn btn-ghost" style="margin-top:16px" onclick="openBooking(null)">Забронировать без выбора стола</button>';
-
-
+    /* Час прошёл, «сейчас» сдвинулось — раз в минуту обновляем слоты */
+    setInterval(function () { if (!document.hidden) { renderTimes(); renderSummary(); } }, 60000);
     /* ------------------------------------------------------------------------
        9. ДОВОДКА ВКЛАДОК
        ------------------------------------------------------------------------

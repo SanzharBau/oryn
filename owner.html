@@ -56,9 +56,7 @@
     <div class="block-title">Прибыльность столов</div>
     <div class="page-hint">Чем насыщеннее цвет, тем больше стол принёс за период</div>
     <div class="hall-wrap">
-      <div class="hall-view" id="hallView">
-        <div class="hall" id="hall"></div>
-      </div>
+      <div class="fp-scroll"><div class="fp-host" id="hall"></div></div>
       <div class="heat-legend">
         <span>меньше</span>
         <span class="heat-scale"></span>
@@ -109,6 +107,7 @@
 
   <script src="venues.js"></script>
   <script src="app.js"></script>
+  <script src="floorplan.js"></script>
   <script>
     /* ========================================================================
        КАБИНЕТ ВЛАДЕЛЬЦА — ДЕМОНСТРАЦИЯ
@@ -233,34 +232,6 @@
        места работают, а какие простаивают.
        ------------------------------------------------------------------------ */
     var hall = document.getElementById('hall');
-    var hallView = document.getElementById('hallView');
-
-    hall.style.width = venue.hall.width + 'px';
-    hall.style.height = venue.hall.height + 'px';
-
-    function place(el, data) {
-      ['top', 'bottom', 'left', 'right'].forEach(function (side) {
-        if (data[side] !== undefined) el.style[side] = data[side] + 'px';
-      });
-    }
-
-    (venue.hall.decor || []).forEach(function (item) {
-      var el = document.createElement('div');
-      el.className = 'decor' + (item.shape === 'round' ? ' round' : '');
-      if (item.width) el.style.width = item.width + 'px';
-      if (item.height) el.style.height = item.height + 'px';
-      place(el, item);
-      el.textContent = item.text;
-      hall.appendChild(el);
-    });
-
-    (venue.hall.zones || []).forEach(function (zone) {
-      var el = document.createElement('div');
-      el.className = 'zone-label';
-      place(el, zone);
-      el.textContent = zone.text;
-      hall.appendChild(el);
-    });
 
     /* --- Подбор читаемого цвета текста ---------------------------------------
        Заливка стола — фирменный цвет разной плотности. В середине диапазона
@@ -298,34 +269,26 @@
     var БЕЛЫЙ = [255, 255, 255];
     var ТЁМНЫЙ = hexToArray(platform.theme.text);
 
-    /* Выручка стола зависит от числа мест: диван приносит больше барного стула */
+    /* Выручка стола зависит от числа мест: диван приносит больше барного стула.
+       Рисуем тот же реалистичный план, что и у гостя (floorplan.js),
+       только цвет стола — не статус, а выручка. */
+    var heat = {};
     venue.hall.tables.forEach(function (table) {
       var выручка = demoNumber('rev' + table.id, 40, 100) * table.seats;
       var доля = Math.min(1, выручка / 400);          // 0…1 — насыщенность заливки
       var заливка = blend(platform.theme.accent, 0.15 + доля * 0.85, platform.theme.surface);
-
-      var el = document.createElement('div');
-      el.className = 'table heat' + (table.type === 'seat' ? ' seat' : '');
-      place(el, table);
-      el.textContent = table.id;
-      el.title = table.id + ' · ' + выручка + ' тыс ₸ за период';
-
-      el.style.backgroundColor = 'rgb(' + заливка.join(',') + ')';
-      el.style.color = contrast(БЕЛЫЙ, заливка) >= contrast(ТЁМНЫЙ, заливка)
-        ? '#FFFFFF'
-        : platform.theme.text;
-
-      hall.appendChild(el);
+      heat[table.id] = {
+        cls: 'heat',
+        fill: 'rgb(' + заливка.join(',') + ')',
+        text: contrast(БЕЛЫЙ, заливка) >= contrast(ТЁМНЫЙ, заливка) ? '#FFFFFF' : platform.theme.text,
+        revenue: выручка
+      };
     });
 
-    /* Схема сжимается под ширину экрана — как на странице гостя */
-    function fitHall() {
-      var scale = Math.min(1, hallView.clientWidth / hall.offsetWidth);
-      hall.style.transform = 'scale(' + scale + ')';
-      hallView.style.height = (hall.offsetHeight * scale) + 'px';
-    }
-    fitHall();
-    window.addEventListener('resize', fitHall);
+    Floorplan.render(hall, venue.hall, {
+      state: function (t) { return heat[t.id]; },
+      title: function (t) { return t.id + ' · ' + heat[t.id].revenue + ' тыс ₸ за период'; }
+    });
 
 
     /* ------------------------------------------------------------------------

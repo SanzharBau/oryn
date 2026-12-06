@@ -870,6 +870,11 @@ function createBookingModal(venue) {
           '<input type="tel" id="bkPhone" placeholder="+7 701 234 56 78" autocomplete="tel">' +
         '</div>' +
 
+        '<div class="field">' +
+          '<label for="bkNote">Пожелания <span class="field-opt">— необязательно</span></label>' +
+          '<input type="text" id="bkNote" maxlength="200" placeholder="День рождения, детский стул, аллергия…">' +
+        '</div>' +
+
         '<div class="form-error" id="bookingError"></div>' +
         '<button class="btn" id="bookingSubmit">Отправить заявку</button>' +
       '</div>' +
@@ -880,6 +885,7 @@ function createBookingModal(venue) {
         '<h2>Заявка принята</h2>' +
         '<p>Администратор свяжется с вами для подтверждения.</p>' +
         '<div class="done-box" id="bookingSummary"></div>' +
+        '<a class="btn" id="bookingIcs" download="bron.ics">Добавить в календарь</a>' +
         '<button class="btn btn-ghost" id="bookingDoneBtn">Готово</button>' +
       '</div>' +
     '</div>';
@@ -898,8 +904,10 @@ function createBookingModal(venue) {
   });
 }
 
-/* Открыть форму. table — объект стола из venues.js или null (бронь без выбора стола) */
-function openBooking(table) {
+/* Открыть форму. table — объект стола из venues.js или null (бронь без выбора стола).
+   preset — необязательно: { date, time, guests } с живой карты зала, чтобы гость
+   не вводил второй раз то, что уже выбрал на плане. */
+function openBooking(table, preset) {
   bookingTable = table;
   bookingEvent = null;   // бронь под событие ставит openBookingForEvent после этой функции
   var venue = getVenue();
@@ -915,7 +923,19 @@ function openBooking(table) {
   var dateInput = document.getElementById('bkDate');
   dateInput.value = todayISO();
   dateInput.min = todayISO();   // прошлую дату выбрать нельзя
-  if (table) document.getElementById('bkGuests').value = String(table.seats);
+  if (table) document.getElementById('bkGuests').value = String(Math.max(1, table.seats));
+
+  if (preset) {
+    if (preset.date) dateInput.value = preset.date;
+    if (preset.guests) document.getElementById('bkGuests').value = String(preset.guests);
+    if (preset.time) {
+      var timeSelect = document.getElementById('bkTime');
+      if (!timeSelect.querySelector('option[value="' + preset.time + '"]')) {
+        timeSelect.insertAdjacentHTML('afterbegin', '<option value="' + esc(preset.time) + '">' + esc(preset.time) + '</option>');
+      }
+      timeSelect.value = preset.time;
+    }
+  }
 
   document.getElementById('bookingError').textContent = '';
   document.getElementById('bookingForm').style.display = '';
@@ -937,6 +957,7 @@ function submitBooking(venue) {
   var guests = Number(document.getElementById('bkGuests').value);
   var name   = document.getElementById('bkName').value.trim();
   var phone  = document.getElementById('bkPhone').value.trim();
+  var note   = (document.getElementById('bkNote') || { value: '' }).value.trim();
   var errorBox = document.getElementById('bookingError');
 
   /* Показать ошибку и остановить отправку */
@@ -959,7 +980,8 @@ function submitBooking(venue) {
   var booking = {
     venue: venue.name,
     table: bookingTable ? bookingTable.id : 'на усмотрение администратора',
-    date: date, time: time, guests: guests, name: name, phone: phone,
+    tableId: bookingTable ? bookingTable.id : null,
+    date: date, time: time, guests: guests, name: name, phone: phone, note: note,
     event: bookingEvent ? bookingEvent.title : null,   // бронь под событие из афиши
     createdAt: new Date().toISOString()
   };
@@ -976,10 +998,42 @@ function submitBooking(venue) {
     '<div><b>Когда:</b> ' + esc(prettyDate(date)) + ', ' + esc(time) + '</div>' +
     '<div><b>Гостей:</b> ' + guests + '</div>' +
     '<div><b>Имя:</b> ' + esc(name) + '</div>' +
-    '<div><b>Телефон:</b> ' + esc(phone) + '</div>';
+    '<div><b>Телефон:</b> ' + esc(phone) + '</div>' +
+    (note ? '<div><b>Пожелания:</b> ' + esc(note) + '</div>' : '');
+
+  /* Файл для календаря (.ics): гость одним нажатием добавляет бронь
+     в Google / Apple / Outlook и получает напоминание за 2 часа */
+  document.getElementById('bookingIcs').href = icsLink(venue, booking);
 
   document.getElementById('bookingForm').style.display = 'none';
   document.getElementById('bookingDone').style.display = '';
+
+  /* Живая карта зала (если она есть на странице) сразу отмечает стол занятым */
+  if (typeof window.onBookingCreated === 'function') window.onBookingCreated(booking);
+}
+
+
+/* Ссылка data:text/calendar с одной бронью. Длительность визита — 2 часа. */
+function icsLink(venue, b) {
+  function stamp(date, time, plusMin) {
+    var p = date.split('-'), t = time.split(':');
+    var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]), Number(t[0]), Number(t[1]) + (plusMin || 0));
+    function two(n) { return String(n).padStart(2, '0'); }
+    return d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + 'T' + two(d.getHours()) + two(d.getMinutes()) + '00';
+  }
+  function clean(text) { return String(text || '').replace(/[,;\\]/g, ' ').replace(/\n/g, ' '); }
+  var lines = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Oryn//Booking//RU', 'BEGIN:VEVENT',
+    'UID:' + Date.now() + '@oryn',
+    'DTSTART:' + stamp(b.date, b.time),
+    'DTEND:' + stamp(b.date, b.time, 120),
+    'SUMMARY:' + clean('Бронь: ' + venue.name + (b.tableId ? ' · стол ' + b.tableId : '')),
+    'LOCATION:' + clean((venue.contacts && venue.contacts.address) || venue.location),
+    'DESCRIPTION:' + clean(b.guests + ' ' + guestWord(b.guests) + (b.note ? ' · ' + b.note : '')),
+    'BEGIN:VALARM', 'TRIGGER:-PT2H', 'ACTION:DISPLAY', 'DESCRIPTION:Скоро бронь', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR'
+  ];
+  return 'data:text/calendar;charset=utf-8,' + encodeURIComponent(lines.join('\r\n'));
 }
 
 

@@ -529,71 +529,105 @@ const venues = {
     },
 
     /* ========================================================================
-       СХЕМА ЗАЛА
+       СХЕМА ЗАЛА — реалистичный план (рисует floorplan.js)
        ------------------------------------------------------------------------
-       Все координаты — в пикселях внутри прямоугольника width × height.
-       На телефоне схема целиком сжимается, координаты пересчитывать не надо.
+       Всё в «единицах» плана: зал width × height. Удобно считать 1 единицу
+       ≈ 2,5 см: тогда 1000 × 640 — это зал 25 × 16 метров. На экране план
+       сам сжимается под ширину, координаты пересчитывать не надо.
 
-       Отсчёт: top/bottom — от верха/низа зала, left/right — от левого/правого края.
+       windows  — окна в стене: side (top/bottom/left/right), from–to вдоль стены
+       doors    — двери: так же, плюс label
+       areas    — зоны зала: подкрашенный прямоугольник с подписью;
+                  zone — ключ для фильтра «У окна / Диваны / Бар / Центр»
+       fixtures — обстановка: kitchen, counter, bar, column, plant,
+                  chandelier, room, text
+
+       СТОЛЫ
+         id      — номер (Д — диван, О — окно, Б — барный стул, К — компания)
+         seats   — мест;  min — с какого числа гостей сажаем (по умолчанию seats−2)
+         shape   — round / square / rect / booth (диван-кабинка) / stool
+         x, y    — центр стола;  w, h или d — размер (можно не указывать)
+         sofa    — для booth: с какой стороны диван (top/bottom/left/right)
+         sides   — для rect: сколько стульев на каждой стороне
+         zone    — зона для фильтра;  view — как зона называется гостю
+         tags    — чем стол хорош: «у окна», «тихо», «вид на бар»…
+         status  — что происходит прямо сейчас: free / busy / soon / reserved
+         minutes — сколько минут занят / через сколько освободится
        ======================================================================== */
     hall: {
-      width: 720,
-      height: 480,
+      width: 1000,
+      height: 640,
+      wall: 12,
 
-      /* Неподвижный декор: кухня, бар, люстра */
-      decor: [
-        { text: 'Касса · открытая кухня', top: 12, left: 12,  width: 400, height: 40 },
-        { text: 'Бар',                    top: 12, right: 12, width: 300, height: 40 },
-        { text: '✦',                      top: 175, left: 332, width: 56, height: 56, shape: 'round' }
+      windows: [
+        { side: 'bottom', from: 40,  to: 300 },
+        { side: 'bottom', from: 330, to: 670 },
+        { side: 'bottom', from: 700, to: 960 },
+        { side: 'left',   from: 400, to: 600 }
+      ],
+      doors: [
+        { side: 'left',  from: 250, to: 330, label: 'Вход' },
+        { side: 'right', from: 250, to: 300, label: 'WC' }
       ],
 
-      /* Подписи зон */
-      zones: [
-        { text: 'ДИВАННАЯ ЗОНА 1', top: 128, left: 20 },
-        { text: 'ДИВАННАЯ ЗОНА 2', top: 128, left: 410 },
-        { text: 'СТОЛЫ У ОКОН',    bottom: 80, left: 20 }
+      areas: [
+        { zone: 'sofa',   name: 'Диванная зона 1', x: 96,  y: 140, w: 310, h: 310 },
+        { zone: 'sofa',   name: 'Диванная зона 2', x: 594, y: 140, w: 310, h: 310 },
+        { zone: 'center', name: 'Под люстрой',     x: 414, y: 226, w: 172, h: 210 },
+        { zone: 'window', name: 'Столы у окон',    x: 40,  y: 478, w: 920, h: 138 },
+        { zone: 'bar',    name: 'Барная стойка',   x: 572, y: 86,  w: 404, h: 50, hideLabel: true }
       ],
 
-      /* Столы.
-         id      — номер стола (Д — диван, О — окно, Б — барный стул)
-         seats   — сколько мест
-         status  — free / busy / soon / reserved (см. tableStatuses выше)
-         minutes — таймер: сколько минут занят / через сколько освободится
-         type:'seat' — рисуется маленьким квадратиком (барный стул)          */
+      fixtures: [
+        { type: 'kitchen', x: 12,  y: 12, w: 380, h: 78, label: 'Открытая кухня' },
+        { type: 'counter', x: 12,  y: 90, w: 380, h: 18, label: 'Касса · раздача' },
+        { type: 'bar',     x: 590, y: 50, w: 370, h: 28, shelfY: 14, label: 'Бар' },
+        { type: 'column',  x: 436, y: 160 },
+        { type: 'column',  x: 564, y: 160 },
+        { type: 'chandelier', x: 500, y: 331, r: 82 },
+        { type: 'plant',   x: 478, y: 44 },
+        { type: 'plant',   x: 30,  y: 610 },
+        { type: 'plant',   x: 968, y: 610 },
+        { type: 'room',    x: 22,  y: 345, w: 58, h: 26, label: 'Хостес' }
+      ],
+
       tables: [
-        // Диванная зона 1 (левая)
-        { id: 'Д1',  seats: 4, status: 'free',     view: 'Диванная зона', top: 150, left: 30 },
-        { id: 'Д2',  seats: 4, status: 'busy',     view: 'Диванная зона', top: 150, left: 100, minutes: 42 },
-        { id: 'Д3',  seats: 4, status: 'free',     view: 'Диванная зона', top: 150, left: 170 },
-        { id: 'Д4',  seats: 4, status: 'soon',     view: 'Диванная зона', top: 212, left: 30,  minutes: 11 },
-        { id: 'Д5',  seats: 4, status: 'free',     view: 'Диванная зона', top: 212, left: 100 },
-        { id: 'Д6',  seats: 4, status: 'busy',     view: 'Диванная зона', top: 212, left: 170, minutes: 67 },
+        // Диванная зона 1 (слева): кабинки спинка к спинке
+        { id: 'Д1',  seats: 4, shape: 'booth', sofa: 'top',    x: 165, y: 215, zone: 'sofa', view: 'Диванная зона', tags: ['тихо', 'мягкий диван'], status: 'free' },
+        { id: 'Д2',  seats: 4, shape: 'booth', sofa: 'top',    x: 255, y: 215, zone: 'sofa', view: 'Диванная зона', tags: ['мягкий диван'], status: 'busy', minutes: 42 },
+        { id: 'Д3',  seats: 4, shape: 'booth', sofa: 'top',    x: 345, y: 215, zone: 'sofa', view: 'Диванная зона', tags: ['мягкий диван', 'вид на кухню'], status: 'free' },
+        { id: 'Д4',  seats: 4, shape: 'booth', sofa: 'bottom', x: 165, y: 380, zone: 'sofa', view: 'Диванная зона', tags: ['тихо', 'у окна'], status: 'soon', minutes: 11 },
+        { id: 'Д5',  seats: 4, shape: 'booth', sofa: 'bottom', x: 255, y: 380, zone: 'sofa', view: 'Диванная зона', tags: ['мягкий диван'], status: 'free' },
+        { id: 'Д6',  seats: 4, shape: 'booth', sofa: 'bottom', x: 345, y: 380, zone: 'sofa', view: 'Диванная зона', tags: ['мягкий диван'], status: 'busy', minutes: 67 },
 
-        // Диванная зона 2 (правая)
-        { id: 'Д7',  seats: 4, status: 'free',     view: 'Диванная зона', top: 150, left: 420 },
-        { id: 'Д8',  seats: 4, status: 'reserved', view: 'Диванная зона', top: 150, left: 490 },
-        { id: 'Д9',  seats: 4, status: 'busy',     view: 'Диванная зона', top: 150, left: 560, minutes: 24 },
-        { id: 'Д10', seats: 4, status: 'busy',     view: 'Диванная зона', top: 212, left: 420, minutes: 35 },
-        { id: 'Д11', seats: 4, status: 'soon',     view: 'Диванная зона', top: 212, left: 490, minutes: 8 },
-        { id: 'Д12', seats: 4, status: 'free',     view: 'Диванная зона', top: 212, left: 560 },
+        // Диванная зона 2 (справа)
+        { id: 'Д7',  seats: 4, shape: 'booth', sofa: 'top',    x: 655, y: 215, zone: 'sofa', view: 'Диванная зона', tags: ['вид на бар'], status: 'free' },
+        { id: 'Д8',  seats: 4, shape: 'booth', sofa: 'top',    x: 745, y: 215, zone: 'sofa', view: 'Диванная зона', tags: ['вид на бар'], status: 'reserved' },
+        { id: 'Д9',  seats: 6, shape: 'booth', sofa: 'top',    x: 845, y: 215, w: 92, sides: { bottom: 3, right: 1 }, sofaSeats: 2, zone: 'sofa', view: 'Диванная зона', tags: ['для компании', 'вид на бар'], status: 'busy', minutes: 24 },
+        { id: 'Д10', seats: 4, shape: 'booth', sofa: 'bottom', x: 655, y: 380, zone: 'sofa', view: 'Диванная зона', tags: ['мягкий диван'], status: 'busy', minutes: 35 },
+        { id: 'Д11', seats: 4, shape: 'booth', sofa: 'bottom', x: 745, y: 380, zone: 'sofa', view: 'Диванная зона', tags: ['мягкий диван'], status: 'soon', minutes: 8 },
+        { id: 'Д12', seats: 4, shape: 'booth', sofa: 'bottom', x: 835, y: 380, zone: 'sofa', view: 'Диванная зона', tags: ['тихо', 'рядом розетка'], status: 'free' },
 
-        // Столы у окон (нижний ряд)
-        { id: 'О1',  seats: 3, status: 'free',     view: 'У окна', bottom: 26, left: 30 },
-        { id: 'О2',  seats: 3, status: 'busy',     view: 'У окна', bottom: 26, left: 128, minutes: 53 },
-        { id: 'О3',  seats: 3, status: 'free',     view: 'У окна', bottom: 26, left: 226 },
-        { id: 'О4',  seats: 3, status: 'free',     view: 'У окна', bottom: 26, left: 324 },
-        { id: 'О5',  seats: 3, status: 'soon',     view: 'У окна', bottom: 26, left: 422, minutes: 14 },
-        { id: 'О6',  seats: 3, status: 'busy',     view: 'У окна', bottom: 26, left: 520, minutes: 18 },
-        { id: 'О7',  seats: 3, status: 'free',     view: 'У окна', bottom: 26, left: 618 },
+        // Центр: большой круглый стол под люстрой
+        { id: 'К1',  seats: 8, min: 5, shape: 'round', x: 500, y: 331, zone: 'center', view: 'Под люстрой', tags: ['для компании', 'день рождения'], status: 'free' },
 
-        // Барные стулья (у стойки справа сверху)
-        { id: 'Б1',  seats: 1, status: 'free',     view: 'Бар', top: 60, right: 278, type: 'seat' },
-        { id: 'Б2',  seats: 1, status: 'free',     view: 'Бар', top: 60, right: 234, type: 'seat' },
-        { id: 'Б3',  seats: 1, status: 'busy',     view: 'Бар', top: 60, right: 190, type: 'seat', minutes: 31 },
-        { id: 'Б4',  seats: 1, status: 'free',     view: 'Бар', top: 60, right: 146, type: 'seat' },
-        { id: 'Б5',  seats: 1, status: 'busy',     view: 'Бар', top: 60, right: 102, type: 'seat', minutes: 12 },
-        { id: 'Б6',  seats: 1, status: 'free',     view: 'Бар', top: 60, right: 58,  type: 'seat' },
-        { id: 'Б7',  seats: 1, status: 'free',     view: 'Бар', top: 60, right: 14,  type: 'seat' }
+        // Столы у окон (вдоль нижней стены — панорамные окна)
+        { id: 'О1',  seats: 4, shape: 'rect',  x: 115, y: 560, w: 70, h: 46, sides: { top: 2, left: 1, right: 1 }, zone: 'window', view: 'У окна', tags: ['у окна', 'вид на город'], status: 'free' },
+        { id: 'О2',  seats: 2, shape: 'round', x: 240, y: 560, zone: 'window', view: 'У окна', tags: ['у окна', 'для двоих'], status: 'busy', minutes: 53 },
+        { id: 'О3',  seats: 4, shape: 'rect',  x: 365, y: 560, w: 70, h: 46, sides: { top: 2, left: 1, right: 1 }, zone: 'window', view: 'У окна', tags: ['у окна', 'вид на город'], status: 'free' },
+        { id: 'О4',  seats: 2, shape: 'round', x: 500, y: 560, zone: 'window', view: 'У окна', tags: ['у окна', 'для двоих'], status: 'free' },
+        { id: 'О5',  seats: 4, shape: 'rect',  x: 635, y: 560, w: 70, h: 46, sides: { top: 2, left: 1, right: 1 }, zone: 'window', view: 'У окна', tags: ['у окна', 'вид на город'], status: 'soon', minutes: 14 },
+        { id: 'О6',  seats: 2, shape: 'round', x: 760, y: 560, zone: 'window', view: 'У окна', tags: ['у окна', 'для двоих'], status: 'busy', minutes: 18 },
+        { id: 'О7',  seats: 4, shape: 'rect',  x: 885, y: 560, w: 70, h: 46, sides: { top: 2, left: 1, right: 1 }, zone: 'window', view: 'У окна', tags: ['у окна', 'угловой'], status: 'free' },
+
+        // Барные стулья вдоль стойки
+        { id: 'Б1',  seats: 1, shape: 'stool', x: 615, y: 104, zone: 'bar', view: 'Бар', tags: ['у стойки', 'шоу бармена'], status: 'free' },
+        { id: 'Б2',  seats: 1, shape: 'stool', x: 670, y: 104, zone: 'bar', view: 'Бар', tags: ['у стойки', 'шоу бармена'], status: 'free' },
+        { id: 'Б3',  seats: 1, shape: 'stool', x: 725, y: 104, zone: 'bar', view: 'Бар', tags: ['у стойки', 'шоу бармена'], status: 'busy', minutes: 31 },
+        { id: 'Б4',  seats: 1, shape: 'stool', x: 780, y: 104, zone: 'bar', view: 'Бар', tags: ['у стойки', 'шоу бармена'], status: 'free' },
+        { id: 'Б5',  seats: 1, shape: 'stool', x: 835, y: 104, zone: 'bar', view: 'Бар', tags: ['у стойки', 'шоу бармена'], status: 'busy', minutes: 12 },
+        { id: 'Б6',  seats: 1, shape: 'stool', x: 890, y: 104, zone: 'bar', view: 'Бар', tags: ['у стойки', 'шоу бармена'], status: 'free' },
+        { id: 'Б7',  seats: 1, shape: 'stool', x: 945, y: 104, zone: 'bar', view: 'Бар', tags: ['у стойки', 'шоу бармена'], status: 'free' }
       ]
     },
 
