@@ -238,7 +238,7 @@
     } else {
       var fv = venues[featuredId];
       var fAbout = fv.about || {};
-      var fFree = fv.hall.tables.filter(function (t) { return t.status === 'free'; }).length;
+      var fFree = hallTables(fv).filter(function (t) { return t.status === 'free'; }).length;
       var fEvent = allEvents().filter(function (ev) { return ev.venueId === featuredId; })[0];
 
       featuredHost.innerHTML =
@@ -253,7 +253,7 @@
           '<div class="venue-rows">' +
             '<div><span>Кухня</span><b>' + esc(fv.kitchen) + '</b></div>' +
             (fv.avgCheck ? '<div><span>Средний чек</span><b>' + esc(fv.avgCheck) + '</b></div>' : '') +
-            '<div><span>Сейчас свободно</span><b>' + fFree + ' столов</b></div>' +
+            (hasHall(fv) ? '<div><span>Сейчас свободно</span><b>' + fFree + ' столов</b></div>' : '') +
             (fEvent ? '<div><span>Ближайшее событие</span><b><button type="button" class="featured-event" ' +
               'data-open-event="' + esc(fEvent.id) + '">' + esc(fEvent.title) + ', ' +
               esc(eventDayLabel(fEvent.date).toLowerCase()) + '</button></b></div>' : '') +
@@ -275,7 +275,7 @@
     function venueCardHtml(v, id) {
       /* Живая цифра: сколько столов сейчас свободно.
          Считаем прямо из данных зала — отдельно хранить не нужно. */
-      var freeCount = v.hall.tables.filter(function (t) { return t.status === 'free'; }).length;
+      var freeCount = hallTables(v).filter(function (t) { return t.status === 'free'; }).length;
 
       var card = document.createElement('a');
       card.className = 'venue-card reveal';
@@ -293,9 +293,11 @@
           '<div class="venue-about">' + esc(v.about.short) + '</div>' +
           '<div class="venue-rows">' +
             (v.avgCheck ? '<div><span>Средний чек</span><b>' + esc(v.avgCheck) + '</b></div>' : '') +
-            '<div><span>Сейчас свободно</span><b>' + freeCount + ' столов</b></div>' +
+            (hasHall(v)
+              ? '<div><span>Сейчас свободно</span><b>' + freeCount + ' столов</b></div>'
+              : '<div><span>Заказ навынос</span><b>готово за ~' + ((v.order || {}).prepMin || 15) + ' мин</b></div>') +
           '</div>' +
-          '<span class="btn">Смотреть зал и меню</span>' +
+          '<span class="btn">' + (hasHall(v) ? 'Смотреть зал и меню' : 'Меню и заказ навынос') + '</span>' +
         '</div>';
       return card;
     }
@@ -443,9 +445,9 @@
     };
 
     document.getElementById('statsHost').innerHTML = statsHtml([
-      { value: сумма(function (v) { return v.hall.tables.length; }),
+      { value: сумма(function (v) { return hallTables(v).length; }),
         label: 'столов на живой карте' },
-      { value: сумма(function (v) { return v.hall.tables.reduce(function (s, t) { return s + t.seats; }, 0); }),
+      { value: сумма(function (v) { return hallTables(v).reduce(function (s, t) { return s + t.seats; }, 0); }),
         label: 'мест можно забронировать' },
       { value: сумма(function (v) { return v.menu.reduce(function (s, sec) { return s + sec.items.length; }, 0); }),
         label: 'блюд с фото и составом' },

@@ -54,12 +54,14 @@
         <div class="block-label">Состав</div>
         <p id="dishCompo"></p>
         <div id="dishStop"></div>
+        <div id="dishOrder"></div>
       </div>
     </div>
   </div>
 
   <script src="venues.js"></script>
   <script src="app.js"></script>
+  <script src="order.js"></script>
   <script>
     /* ========================================================================
        СТРАНИЦА МЕНЮ
@@ -69,6 +71,25 @@
        ======================================================================== */
 
     var venue = initVenuePage('menu');   // одна строка собирает всю общую обвязку
+
+    /* Заказ навынос: если заведение его включило, у блюд появляется
+       кнопка «В заказ», а внизу — плашка корзины (всё рисует order.js) */
+    var takeaway = Order.init(venue);
+
+    function addButtonHtml(dish) {
+      if (!takeaway || dish.stop) return '';
+      var n = Order.qtyOf(dish.name);
+      return '<button type="button" class="add-btn' + (n ? ' in' : '') + '" data-add="' + esc(dish.name) + '">' +
+             (n ? 'В заказе: ' + n + ' · ещё' : '+ В заказ') + '</button>';
+    }
+    function refreshAddButtons() {
+      document.querySelectorAll('.add-btn[data-add]').forEach(function (b) {
+        var n = Order.qtyOf(b.getAttribute('data-add'));
+        b.classList.toggle('in', n > 0);
+        b.textContent = n ? 'В заказе: ' + n + ' · ещё' : '+ В заказ';
+      });
+    }
+    if (takeaway) Order.onChange(refreshAddButtons);
 
     var dishOverlay = document.getElementById('dishOverlay');
 
@@ -107,8 +128,12 @@
           '<h3>' + esc(dish.name) + '</h3>' +
           '<div class="desc">' + esc(dish.compo) + '</div>' +
           '<div class="price">' + esc(dish.price) + '</div>' +
-          '<div class="more">Подробнее &rarr;</div>';
-        card.addEventListener('click', function () { openDish(dish, section.color); });
+          '<div class="more">Подробнее &rarr;</div>' +
+          addButtonHtml(dish);
+        card.addEventListener('click', function (e) {
+          if (e.target.closest('.add-btn')) { Order.add(dish); return; }
+          openDish(dish, section.color);
+        });
         grid.appendChild(card);
       });
     });
@@ -222,6 +247,12 @@
         ? '<div class="stop-warning">Сегодня это блюдо не подают — закончились продукты. ' +
           'Уточните у администратора, когда оно вернётся в меню.</div>'
         : '';
+
+      /* Кнопка заказа навынос в окне блюда */
+      var orderHost = document.getElementById('dishOrder');
+      orderHost.innerHTML = addButtonHtml(dish).replace('add-btn', 'add-btn btn');
+      var addInModal = orderHost.querySelector('.add-btn');
+      if (addInModal) addInModal.addEventListener('click', function () { Order.add(dish); closeDish(); });
 
       dishOverlay.classList.add('open');
       document.body.classList.add('no-scroll');

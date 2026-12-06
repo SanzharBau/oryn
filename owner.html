@@ -53,6 +53,7 @@
     <div class="chart" id="chart"></div>
 
     <!-- Тепловая карта зала -->
+    <div id="heatBlock">
     <div class="block-title">Прибыльность столов</div>
     <div class="page-hint">Чем насыщеннее цвет, тем больше стол принёс за период</div>
     <div class="hall-wrap">
@@ -62,6 +63,7 @@
         <span class="heat-scale"></span>
         <span>больше</span>
       </div>
+    </div>
     </div>
 
     <!-- Топ блюд -->
@@ -273,7 +275,7 @@
        Рисуем тот же реалистичный план, что и у гостя (floorplan.js),
        только цвет стола — не статус, а выручка. */
     var heat = {};
-    venue.hall.tables.forEach(function (table) {
+    hallTables(venue).forEach(function (table) {
       var выручка = demoNumber('rev' + table.id, 40, 100) * table.seats;
       var доля = Math.min(1, выручка / 400);          // 0…1 — насыщенность заливки
       var заливка = blend(platform.theme.accent, 0.15 + доля * 0.85, platform.theme.surface);
@@ -285,10 +287,14 @@
       };
     });
 
-    Floorplan.render(hall, venue.hall, {
-      state: function (t) { return heat[t.id]; },
-      title: function (t) { return t.id + ' · ' + heat[t.id].revenue + ' тыс ₸ за период'; }
-    });
+    if (hasHall(venue)) {
+      Floorplan.render(hall, venue.hall, {
+        state: function (t) { return heat[t.id]; },
+        title: function (t) { return t.id + ' · ' + heat[t.id].revenue + ' тыс ₸ за период'; }
+      });
+    } else {
+      document.getElementById('heatBlock').style.display = 'none';   // у фастфуда без зала столов нет
+    }
 
 
     /* ------------------------------------------------------------------------

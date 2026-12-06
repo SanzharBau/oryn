@@ -93,6 +93,13 @@ function getVenue() {
   return venues[getVenueId()];
 }
 
+/* Есть ли у заведения зал со столами. У фастфуда «только навынос»
+   зала нет: вместо брони стола — заказ с оплатой онлайн (order.js). */
+function hasHall(venue) {
+  return !!(venue && venue.hall && venue.hall.tables && venue.hall.tables.length);
+}
+function hallTables(venue) { return hasHall(venue) ? venue.hall.tables : []; }
+
 /* Собирает ссылку на страницу этого же заведения: pageUrl('menu') → 'menu.html?id=circus' */
 function pageUrl(page, venueId) {
   return page + '.html?id=' + (venueId || getVenueId());
@@ -217,7 +224,12 @@ function renderHero(venue, page) {
   /* Ссылки под текстом. На странице зала — бронь и меню; в меню — переход
      к разделам; в кабинете ссылок нет, там всё ниже на одной странице. */
   var ctas = '';
-  if (page === 'hall') {
+  if (page === 'hall' && !hasHall(venue)) {
+    ctas = '<div class="hero-ctas">' +
+        '<a class="btn btn-coral" href="' + pageUrl('menu', venue.id) + '">Заказать навынос</a>' +
+        '<a class="link-more" href="' + pageUrl('menu', venue.id) + '">Смотреть меню</a>' +
+      '</div>';
+  } else if (page === 'hall') {
     ctas = '<div class="hero-ctas">' +
         '<button class="btn btn-coral" type="button" id="heroBookBtn">Забронировать стол</button>' +
         '<a class="link-more" href="' + pageUrl('menu', venue.id) + '">Смотреть меню</a>' +
@@ -356,7 +368,8 @@ function renderNav(venue, page) {
   mountHeader(host, {
     banner: venue.name + (hours ? ' · ' + hours : ''),
     city:   venue.city,
-    left:  [{ text: 'Карта зала', href: pageUrl('venue', id) },
+    left:  [hasHall(venue) ? { text: 'Карта зала', href: pageUrl('venue', id) }
+                           : { text: 'Навынос',    href: pageUrl('menu', id) },
             { text: 'Меню',       href: pageUrl('menu', id) }],
     right: [{ text: 'События',    href: pageUrl('venue', id) + '#sec-events' },
             { text: 'Контакты',   href: pageUrl('venue', id) + '#sec-details' }]
@@ -499,9 +512,12 @@ function renderSidebar(venue) {
   /* --- Разделы заведения: крупно --- */
   html +=
     '<nav class="side-nav">' +
-      '<a href="' + pageUrl('venue', id) + '">Карта зала</a>' +
-      '<a href="' + pageUrl('menu', id) + '">Меню</a>' +
-      '<a href="#" id="sideBookBtn">Забронировать стол</a>' +
+      (hasHall(venue)
+        ? '<a href="' + pageUrl('venue', id) + '">Карта зала</a>' +
+          '<a href="' + pageUrl('menu', id) + '">Меню</a>' +
+          '<a href="#" id="sideBookBtn">Забронировать стол</a>'
+        : '<a href="' + pageUrl('venue', id) + '">О заведении</a>' +
+          '<a href="' + pageUrl('menu', id) + '">Меню и заказ навынос</a>') +
       '<a href="index.html">Другие заведения</a>' +
     '</nav>';
 
@@ -543,7 +559,8 @@ function renderSidebar(venue) {
   mountSidebar(html);
 
   /* «Забронировать стол» — закрываем меню и открываем форму без выбранного стола */
-  document.getElementById('sideBookBtn').addEventListener('click', function (e) {
+  var sideBook = document.getElementById('sideBookBtn');
+  if (sideBook) sideBook.addEventListener('click', function (e) {
     e.preventDefault();
     closeSidebar();
     openBooking(null);
@@ -1734,10 +1751,13 @@ function initVenuePage(page) {
   renderFooter(document.getElementById('siteFooter'));
 
   /* Кнопки в правом нижнем углу: бронь всегда под рукой */
-  renderActionBar([
+  renderActionBar(hasHall(venue) ? [
     { text: 'Забронировать', onClick: function () { openBooking(null); } },
     { text: 'Меню',          href: pageUrl('menu', venue.id) },
     { text: 'Карта зала',    href: pageUrl('venue', venue.id) + '#hallBand' }
+  ] : [
+    { text: 'Заказать навынос', href: pageUrl('menu', venue.id) },
+    { text: 'Контакты',         href: pageUrl('venue', venue.id) + '#sec-details' }
   ]);
 
   /* Esc закрывает то, что открыто сверху: сначала модалку, потом меню */

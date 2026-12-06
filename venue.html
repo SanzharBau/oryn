@@ -7,6 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Jost:wght@300;400;500&display=swap">
+  <link rel="stylesheet" href="vendor/pannellum/pannellum.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -36,14 +37,18 @@
       <div class="ev-all"><a class="link-more" href="events.html">Вся афиша города</a></div>
     </div>
 
-    <!-- Панорама зала. Пока заглушка — место под будущий плеер 360. -->
-    <div class="eyebrow lined">Скоро</div>
+    <!-- Тур 360° по залу. Есть панорама в venues.js (panorama.src) — крутится
+         живой плеер со столами-метками; нет — аккуратная заглушка. -->
+    <div id="sec-pano">
+    <div class="eyebrow lined" id="panoEyebrow">Скоро</div>
     <div class="block-title">360° обзор зала</div>
-    <div class="panorama-stub">
+    <div class="pano" id="pano"></div>
+    <div class="panorama-stub" id="panoStub">
       <div class="icon">&#127756;</div>
-      <div class="label">360° обзор зала — скоро</div>
-      <div class="note">Здесь появится панорама: можно будет осмотреть зал с места
-        конкретного стола перед тем, как его забронировать.</div>
+      <div class="label">360° обзор зала — после съёмки</div>
+      <div class="note">Снимаем зал камерой 360° при подключении, это около 15 минут.
+        После этого гость осматривает зал с места конкретного стола перед бронью.</div>
+    </div>
     </div>
 
     <!-- Карта зала — на светлой бумажной полосе во всю ширину -->
@@ -136,6 +141,7 @@
   <script src="venues.js"></script>
   <script src="app.js"></script>
   <script src="floorplan.js"></script>
+  <script src="vendor/pannellum/pannellum.js"></script>
   <script>
     /* ========================================================================
        СТРАНИЦА ЗАВЕДЕНИЯ — КАРТА ЗАЛА
@@ -160,7 +166,11 @@
       '<button class="btn btn-light" type="button" id="aboutBookBtn">Забронировать стол</button>';
     document.getElementById('sec-overview').insertAdjacentHTML('beforeend',
       circlePhotosHtml([venue.menuCover, about.heroPhoto || venue.cover, venue.menuCover]));
-    document.getElementById('aboutBookBtn').addEventListener('click', function () { openBooking(null); });
+    var aboutBook = document.getElementById('aboutBookBtn');
+    if (!hasHall(venue)) aboutBook.textContent = 'Заказать навынос';
+    aboutBook.addEventListener('click', function () {
+      if (hasHall(venue)) openBooking(null); else location.href = pageUrl('menu', venue.id);
+    });
 
 
     /* ------------------------------------------------------------------------
@@ -324,7 +334,7 @@
        ------------------------------------------------------------------------
        Пустые поля пропускаем — блок не должен показывать прочерки.
        ------------------------------------------------------------------------ */
-    var seatsTotal = venue.hall.tables.reduce(function (sum, t) { return sum + t.seats; }, 0);
+    var seatsTotal = hallTables(venue).reduce(function (sum, t) { return sum + t.seats; }, 0);
 
     var details = [
       { label: 'Адрес',        value: venue.contacts.address },
@@ -332,15 +342,17 @@
       { label: 'Телефон',      value: venue.contacts.phone },
       { label: 'Кухня',        value: venue.kitchen },
       { label: 'Средний чек',  value: venue.avgCheck },
-      { label: 'Мест в зале',  value: seatsTotal + ' за ' + venue.hall.tables.length + ' столами' }
+      { label: 'Мест в зале',  value: hasHall(venue) ? seatsTotal + ' за ' + venue.hall.tables.length + ' столами' : 'Только навынос' }
     ];
 
     /* Главные цифры — круглыми «печатями» поверх фото, как у Délice.
        Всё считается из данных зала и меню, вручную ничего не пишем. */
     var dishTotal = venue.menu.reduce(function (sum, s) { return sum + s.items.length; }, 0);
     document.getElementById('detailsStats').innerHTML = statsHtml([
-      { value: venue.hall.tables.length, label: 'столов в зале' },
-      { value: seatsTotal,               label: 'мест для гостей' },
+      hasHall(venue) ? { value: venue.hall.tables.length, label: 'столов в зале' }
+                     : { value: '~' + ((venue.order || {}).prepMin || 15), label: 'минут на заказ' },
+      hasHall(venue) ? { value: seatsTotal, label: 'мест для гостей' }
+                     : { value: 'Kaspi', label: 'оплата онлайн' },
       { value: dishTotal,                label: 'блюд в меню' },
       { value: venue.menu.length,        label: 'разделов кухни' }
     ], [venue.cover, venue.menuCover]);
@@ -432,6 +444,54 @@
        status/minutes в venues.js. Когда появится backend, заменить надо
        только функцию busyIntervals().
        ======================================================================== */
+    /* ------------------------------------------------------------------------
+       0.4. ТУР 360°
+       ------------------------------------------------------------------------
+       venue.panorama = { src: 'media/pano.jpg' } — равнопромежуточная
+       панорама 2:1 (так снимают Insta360, Ricoh Theta, телефон в режиме 360).
+       У стола можно указать yaw (и pitch) — угол, где он виден на панораме:
+       тогда в туре появится метка стола, а в карте зала кнопка «Вид от стола».
+       ------------------------------------------------------------------------ */
+    var pano = null;
+    var panoCfg = venue.panorama || {};
+    if (panoCfg.src && window.pannellum) {
+      document.getElementById('panoStub').style.display = 'none';
+      document.getElementById('panoEyebrow').textContent = 'Тур по залу';
+      pano = pannellum.viewer('pano', {
+        type: 'equirectangular',
+        panorama: panoCfg.src,
+        autoLoad: true,
+        autoRotate: -2,
+        hfov: 105,
+        showFullscreenCtrl: true,
+        hotSpots: hallTables(venue).filter(function (t) { return t.yaw !== undefined; }).map(function (t) {
+          return {
+            pitch: t.pitch !== undefined ? t.pitch : -12, yaw: t.yaw, type: 'info',
+            text: 'Стол ' + t.id + ' · ' + t.view,
+            clickHandlerFunc: function () { if (window.selectTableById) window.selectTableById(t.id); }
+          };
+        }),
+        strings: { loadingLabel: 'Загружаем панораму…', loadButtonLabel: 'Открыть панораму' }
+      });
+    } else {
+      document.getElementById('pano').style.display = 'none';
+      /* Заведению без зала (только навынос) тур не нужен */
+      if (!hasHall(venue)) document.getElementById('sec-pano').style.display = 'none';
+    }
+
+    /* Повернуть тур к столу — кнопка «Вид от стола» в карте зала */
+    function showTableView(t) {
+      if (!pano || t.yaw === undefined) return;
+      document.getElementById('pano').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      pano.stopAutoRotate();
+      pano.lookAt(t.pitch !== undefined ? t.pitch : -12, t.yaw, 90, 1200);
+    }
+
+
+    if (!hasHall(venue)) {
+      /* Фастфуд без зала: карты столов нет, бронь заменяет заказ навынос */
+      document.getElementById('hallBand').style.display = 'none';
+    } else {
     var fpHost   = document.getElementById('fpHost');
     var panel    = document.getElementById('panel');
     var tooltip  = document.getElementById('fpTooltip');
@@ -735,6 +795,9 @@
             sim.map(function (x) { return '<button type="button" class="fp-chip" data-pick="' + esc(x.id) + '">' + esc(x.id) + ' · ' + esc(x.view) + '</button>'; }).join('') + '</div>';
         }
       }
+      if (pano && t.yaw !== undefined) {
+        html += '<button class="btn btn-ghost fp-any" type="button" id="fpView">Вид от стола · 360°</button>';
+      }
       html += '<button class="btn btn-ghost fp-any" type="button" id="fpAnyTable">Без выбора стола</button>';
       panel.innerHTML = html;
       bindPanel();
@@ -748,6 +811,8 @@
       if (b1) b1.addEventListener('click', function () { openBooking(state.selected, preset(bookingTime())); });
       var b2 = document.getElementById('fpBookSoon');
       if (b2) b2.addEventListener('click', function () { openBooking(state.selected, preset(bookingTime(state.selected.minutes))); });
+      var bv = document.getElementById('fpView');
+      if (bv) bv.addEventListener('click', function () { showTableView(state.selected); });
       var b3 = document.getElementById('fpAnyTable');
       if (b3) b3.addEventListener('click', function () { openBooking(null, preset(bookingTime())); });
       panel.querySelectorAll('[data-time]').forEach(function (b) {
@@ -797,6 +862,13 @@
       }
     }
 
+    /* Клик по метке стола в туре 360° — выбрать этот стол на плане */
+    window.selectTableById = function (id) {
+      state.selected = venue.hall.tables.filter(function (x) { return x.id === id; })[0] || null;
+      update();
+      document.getElementById('panel').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+
     /* Гость отправил заявку — стол сразу становится занятым на это время */
     window.onBookingCreated = function () { update(); };
 
@@ -804,6 +876,8 @@
 
     /* Час прошёл, «сейчас» сдвинулось — раз в минуту обновляем слоты */
     setInterval(function () { if (!document.hidden) { renderTimes(); renderSummary(); } }, 60000);
+    }
+
     /* ------------------------------------------------------------------------
        9. ДОВОДКА ВКЛАДОК
        ------------------------------------------------------------------------

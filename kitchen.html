@@ -118,7 +118,7 @@
       if (found) pool.push(found, found);
     });
 
-    var tables = venue.hall.tables.map(function (t) { return t.id; });
+    var tables = hasHall(venue) ? venue.hall.tables.map(function (t) { return t.id; }) : ['Навынос'];
 
 
     /* ------------------------------------------------------------------------
