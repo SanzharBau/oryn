@@ -456,6 +456,18 @@
 
     var state = { guests: 2, date: todayISO(), time: null, zone: 'all', selected: null };
 
+    /* Пришли из группового выбора (group.html): ссылка несёт число гостей,
+       дату и время встречи — карта зала сразу показывает столы под компанию */
+    (function presetFromUrl() {
+      var q = new URLSearchParams(location.search);
+      var g = parseInt(q.get('guests'), 10);
+      if (g > 0) state.guests = Math.max(1, Math.min(cfg.maxGuests || 12, g));
+      var d = q.get('date');
+      if (d && /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= todayISO()) state.date = d;
+      var t = q.get('time');
+      if (t && /^\d{2}:\d{2}$/.test(t)) state.time = t;
+    })();
+
 
     /* ---------------- 1. Слоты времени ---------------- */
     function slotsFor(date) {
