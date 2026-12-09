@@ -33,6 +33,8 @@
         <div class="owner-title" id="ownerTitle"></div>
         <div class="owner-sub" id="ownerSub"></div>
       </div>
+      <!-- Для фастфуда: экран кассы/кухни с предзаказами «ко времени» -->
+      <a class="btn" id="preorderLink" href="preorders.html" hidden>Экран предзаказов</a>
     </div>
 
     <!-- Вкладки кабинета. Кнопки рисует owner-analytics.js. -->
@@ -125,6 +127,11 @@
     var venue = initVenuePage('owner');
 
     document.getElementById('ownerTitle').textContent = 'Отчёт за период';
+    if (venue.order && venue.order.takeaway) {
+      var preLink = document.getElementById('preorderLink');
+      preLink.href = pageUrl('preorders', venue.id);
+      preLink.hidden = false;
+    }
     document.getElementById('ownerSub').textContent =
       venue.name + ' · ' + venue.location;
 
