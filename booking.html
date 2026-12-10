@@ -29,6 +29,7 @@
   </main>
 
   <script src="venues.js"></script>
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
   <script src="config.js"></script>
   <script src="bookings-store.js"></script>
@@ -38,7 +39,7 @@
     var card = document.getElementById('gxCard');
     document.title = 'Ваша бронь — ' + venue.name;
     document.getElementById('gxVenue').innerHTML =
-      '<b>' + esc(venue.name) + '</b><span>' + esc((venue.contacts && venue.contacts.address) || venue.location || '') + '</span>';
+      '<b>' + esc(venue.name) + '</b><span>' + esc((venue.contacts && venue.contacts.address) || venue.location || '') + '</span>' + langSwitchHtml();
 
     function details(b) {
       var open = b.status === 'new' || b.status === 'confirmed';
@@ -63,6 +64,13 @@
           '<a class="btn" href="' + pageUrl('venue', venue.id) + '#hallBand">Выбрать другое время</a>';
         return;
       }
+      if (b.status === 'waitlist') {
+        card.innerHTML = '<h1>' + tr('wl.doneTitle') + '</h1>' + details(b) +
+          '<p class="gx-muted">' + tr('wl.doneText') + '</p>' +
+          '<button class="btn btn-ghost" type="button" data-answer="cancel">Отменить бронь</button>';
+        bindAnswers(b);
+        return;
+      }
       if (b.status === 'seated' || b.status === 'done' || past) {
         card.innerHTML = '<h1>Спасибо, что были у нас</h1>' + details(b) +
           '<a class="btn" href="' + siteUrl('review', { id: venue.id, b: b.id }) + '">Оценить вечер</a>';
@@ -81,6 +89,10 @@
       }
       var ics = document.getElementById('gxIcs');
       if (ics) ics.href = icsLink(venue, Object.assign({ table: b.tableId }, b));
+      bindAnswers(b);
+    }
+
+    function bindAnswers(b) {
       card.querySelectorAll('[data-answer]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           var answer = btn.getAttribute('data-answer');

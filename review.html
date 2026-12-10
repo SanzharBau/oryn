@@ -28,6 +28,7 @@
   </main>
 
   <script src="venues.js"></script>
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
   <script src="config.js"></script>
   <script src="bookings-store.js"></script>
@@ -38,7 +39,7 @@
     var booking = null, score = 0;
     document.title = 'Оцените вечер — ' + venue.name;
     document.getElementById('gxVenue').innerHTML =
-      '<b>' + esc(venue.name) + '</b><span>' + esc((venue.contacts && venue.contacts.address) || venue.location || '') + '</span>';
+      '<b>' + esc(venue.name) + '</b><span>' + esc((venue.contacts && venue.contacts.address) || venue.location || '') + '</span>' + langSwitchHtml();
 
     var WORDS = ['', 'Очень плохо', 'Плохо', 'Нормально', 'Хорошо', 'Отлично'];
 

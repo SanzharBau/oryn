@@ -298,3 +298,105 @@ begin
   perform private.tg_send(new.venue_id, msg);
   return new;
 end $$;
+
+
+-- ============================================================================
+-- 8. БАЗА ГОСТЕЙ И ЛИСТ ОЖИДАНИЯ
+-- ----------------------------------------------------------------------------
+-- Гость = последние 10 цифр телефона. Визиты считаются из броней,
+-- в таблице guests — только то, что вписал персонал: теги, ДР, заметки.
+-- Лист ожидания — бронь со статусом waitlist (без стола и депозита).
+-- ============================================================================
+
+alter table public.bookings drop constraint if exists bookings_status_check;
+alter table public.bookings add constraint bookings_status_check
+  check (status in ('waitlist', 'new', 'confirmed', 'seated', 'done', 'no_show', 'cancelled'));
+alter table public.bookings add column if not exists birthday date;
+
+drop policy if exists "guest can create booking" on public.bookings;
+create policy "guest can create booking" on public.bookings
+  for insert to anon
+  with check (status in ('new', 'waitlist') and source = 'site' and date >= current_date - 1
+              and deposit_status in ('none', 'required') and deposit_paid_at is null);
+
+create table if not exists public.guests (
+  venue_id   text not null,
+  phone_key  text not null,                 -- последние 10 цифр
+  name       text,
+  phone      text,
+  birthday   date,
+  tags       text[] not null default '{}',
+  notes      text check (notes is null or char_length(notes) <= 500),
+  updated_at timestamptz not null default now(),
+  primary key (venue_id, phone_key)
+);
+alter table public.guests enable row level security;
+
+drop policy if exists "staff all guests" on public.guests;
+create policy "staff all guests" on public.guests
+  for all to authenticated
+  using (exists (select 1 from public.staff s where s.user_id = auth.uid() and s.venue_id = guests.venue_id))
+  with check (exists (select 1 from public.staff s where s.user_id = auth.uid() and s.venue_id = guests.venue_id));
+
+-- День рождения из формы брони — в карточку гостя (если там ещё пусто)
+create or replace function public.booking_to_guest() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare k text := right(regexp_replace(coalesce(new.phone, ''), '\D', '', 'g'), 10);
+begin
+  if new.birthday is null or length(k) < 10 then return new; end if;
+  insert into public.guests (venue_id, phone_key, name, phone, birthday)
+  values (new.venue_id, k, new.name, new.phone, new.birthday)
+  on conflict (venue_id, phone_key) do update
+    set birthday = coalesce(public.guests.birthday, excluded.birthday), updated_at = now();
+  return new;
+end $$;
+
+drop trigger if exists bookings_to_guest on public.bookings;
+create trigger bookings_to_guest after insert on public.bookings
+  for each row execute function public.booking_to_guest();
+
+-- Гость может убрать себя из листа ожидания по ссылке
+create or replace function public.guest_respond(p_id uuid, p_answer text) returns void
+language plpgsql security definer set search_path = public, private as $$
+declare b public.bookings%rowtype;
+begin
+  select * into b from public.bookings where id = p_id and status in ('new', 'confirmed', 'waitlist');
+  if not found then return; end if;
+  if p_answer = 'cancel' then
+    update public.bookings set status = 'cancelled', guest_reply = 'cancelled', guest_reply_at = now() where id = p_id;
+    if b.status <> 'waitlist' then
+      perform private.tg_send(b.venue_id, '❌ Гость отменил бронь' || E'\n' ||
+        to_char(b.date, 'DD.MM') || ' в ' || b.time || ' · ' || b.guests || ' гост.' ||
+        coalesce(' · стол ' || b.table_id, '') || E'\n' || b.name || ' · ' || coalesce(b.phone, '') ||
+        E'\n' || 'Стол снова свободен — проверьте лист ожидания.');
+    end if;
+  elsif b.status <> 'waitlist' then
+    update public.bookings set status = 'confirmed', guest_reply = 'confirmed', guest_reply_at = now() where id = p_id;
+  end if;
+end $$;
+
+-- Telegram: заявки в лист ожидания тоже приходят менеджеру
+create or replace function private.notify_telegram() returns trigger
+language plpgsql security definer set search_path = public, private as $$
+declare msg text;
+begin
+  msg := case when new.kind = 'banquet' then '🎉 Заявка на банкет'
+              when new.status = 'waitlist' then '⏳ Лист ожидания'
+              else '🔔 Новая бронь' end || E'\n' ||
+         to_char(new.date, 'DD.MM') || ' в ' || new.time || ' · ' || new.guests || ' гост.' ||
+         coalesce(' · стол ' || new.table_id, '') || E'\n' ||
+         new.name || ' · ' || coalesce(new.phone, '') ||
+         coalesce(E'\n' || '📝 ' || nullif(new.note, ''), '') ||
+         case when new.kind = 'banquet' and new.banquet is not null then
+           E'\n' || coalesce(new.banquet->>'format', '') || coalesce(' · ' || (new.banquet->>'company'), '') ||
+           ' · ' || coalesce(new.banquet->>'hall', '') || ' · ' || coalesce(new.banquet->>'packageName', '') ||
+           E'\n' || 'Итого ≈ ' || coalesce(new.banquet->>'total', '?') || ' ₸'
+         else coalesce(E'\n' || '🎫 ' || new.event, '') end ||
+         case when new.deposit > 0 then
+           E'\n' || '💳 ' || case when new.kind = 'banquet' then 'Предоплата ' else 'Депозит ' end ||
+           new.deposit || ' ₸ — выставьте счёт в Kaspi на номер гостя'
+         else '' end ||
+         case when new.birthday is not null then E'\n' || '🎂 ДР ' || to_char(new.birthday, 'DD.MM') else '' end;
+  perform private.tg_send(new.venue_id, msg);
+  return new;
+end $$;

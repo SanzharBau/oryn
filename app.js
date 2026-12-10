@@ -158,6 +158,21 @@ function depositPayHtml(venue, b) {
     '</div>';
 }
 
+/* Текст по ключу на языке гостя (i18n.js). На страницах персонала
+   i18n.js не подключён — тогда берём русский текст отсюда. */
+function tr(key) {
+  if (typeof t === 'function') return t(key);
+  return ({
+    'wl.title': 'Лист ожидания',
+    'wl.text': 'На это время свободных столов нет. Оставьте номер — если кто-то отменит бронь, мы сразу напишем вам в WhatsApp.',
+    'wl.btn': 'Встать в лист ожидания',
+    'wl.doneTitle': 'Вы в листе ожидания',
+    'wl.doneText': 'Как только стол освободится, администратор напишет вам в WhatsApp.',
+    'bk.doneTitle': 'Заявка принята',
+    'bk.doneText': 'Администратор свяжется с вами для подтверждения.'
+  })[key] || key;
+}
+
 /* Собирает ссылку на страницу этого же заведения: pageUrl('menu') → 'menu.html?id=circus' */
 function pageUrl(page, venueId) {
   return page + '.html?id=' + (venueId || getVenueId());
@@ -373,7 +388,7 @@ function mountHeader(host, opts) {
   host.innerHTML =
     '<div class="nav-banner">' +
       '<span class="nav-msg">' + ICON_CLOCK + esc(opts.banner || '') + '</span>' +
-      '<span class="nav-city">' + esc(opts.city || '') + '</span>' +
+      '<span class="nav-city">' + esc(opts.city || '') + (typeof langSwitchHtml === 'function' ? langSwitchHtml() : '') + '</span>' +
     '</div>' +
     '<div class="nav-inner">' +
       '<nav class="nav-links" aria-label="Разделы">' + navLinksHtml(opts.left) + '</nav>' +
@@ -877,6 +892,7 @@ function circlePhotosHtml(photos) {
 
 var bookings = [];       // заявки, отправленные с этой страницы (сразу видны на карте)
 var bookingTable = null; // стол, с которого открыли форму (может быть null)
+var bookingMode = 'table'; // 'table' — бронь, 'waitlist' — лист ожидания
 
 /* Список времени от 10:00 до 23:30 с шагом 30 минут */
 function buildTimeList(from, to, step) {
@@ -943,6 +959,10 @@ function createBookingModal(venue) {
           '<input type="text" id="bkNote" maxlength="200" placeholder="День рождения, детский стул, аллергия…">' +
         '</div>' +
 
+        '<div class="field" id="bkBirthdayField">' +
+          '<label for="bkBirthday">День рождения <span class="field-opt">— необязательно, пришлём подарок</span></label>' +
+          '<input type="date" id="bkBirthday">' +
+        '</div>' +
         '<div class="dep-note" id="bookingDeposit"></div>' +
         '<div class="form-error" id="bookingError"></div>' +
         '<button class="btn" id="bookingSubmit">Отправить заявку</button>' +
@@ -979,6 +999,7 @@ function createBookingModal(venue) {
 }
 
 function updateDepositNote(venue) {
+  if (bookingMode === 'waitlist') return;
   var amount = depositFor(venue, {
     date: document.getElementById('bkDate').value,
     time: document.getElementById('bkTime').value,
@@ -997,6 +1018,8 @@ function updateDepositNote(venue) {
    не вводил второй раз то, что уже выбрал на плане. */
 function openBooking(table, preset) {
   bookingTable = table;
+  bookingMode = 'table';
+  document.getElementById('bookingSubmit').textContent = 'Отправить заявку';
   bookingEvent = null;   // бронь под событие ставит openBookingForEvent после этой функции
   var venue = getVenue();
 
@@ -1032,6 +1055,17 @@ function openBooking(table, preset) {
   updateDepositNote(venue);
   document.getElementById('bookingOverlay').classList.add('open');
   document.body.classList.add('no-scroll');
+}
+
+/* Лист ожидания: та же форма, но без стола и без депозита.
+   Как только стол освободится, администратор напишет гостю в WhatsApp. */
+function openWaitlist(preset) {
+  openBooking(null, preset);
+  bookingMode = 'waitlist';
+  document.getElementById('bookingTitle').textContent = tr('wl.title');
+  document.getElementById('bookingSub').textContent = tr('wl.text');
+  document.getElementById('bookingSubmit').textContent = tr('wl.btn');
+  document.getElementById('bookingDeposit').style.display = 'none';
 }
 
 function closeBooking() {
@@ -1075,8 +1109,12 @@ function submitBooking(venue) {
     event: bookingEvent ? bookingEvent.title : null,   // бронь под событие из афиши
     source: 'site'
   };
+  var bday = document.getElementById('bkBirthday');
+  if (bday && bday.value) booking.birthday = bday.value;
+  if (bookingMode === 'waitlist') booking.status = 'waitlist';
+
   /* Депозит по правилам заведения: ждём оплату payWithinMin минут */
-  booking.deposit = depositFor(venue, booking);
+  booking.deposit = bookingMode === 'waitlist' ? 0 : depositFor(venue, booking);
   if (booking.deposit) {
     booking.depositStatus = 'required';
     booking.depositDue = new Date(Date.now() + ((venue.deposit.payWithinMin || 60) * 60000)).toISOString();
@@ -1135,6 +1173,16 @@ function showBookingDone(venue, booking) {
   /* Файл для календаря (.ics): гость одним нажатием добавляет бронь
      в Google / Apple / Outlook и получает напоминание за 2 часа */
   document.getElementById('bookingIcs').href = icsLink(venue, booking);
+
+  var doneTitle = document.querySelector('#bookingDone h2'), doneText = document.querySelector('#bookingDone p');
+  if (booking.status === 'waitlist') {
+    doneTitle.textContent = tr('wl.doneTitle');
+    doneText.textContent = tr('wl.doneText');
+  } else {
+    doneTitle.textContent = tr('bk.doneTitle');
+    doneText.textContent = tr('bk.doneText');
+  }
+  document.getElementById('bookingIcs').style.display = booking.status === 'waitlist' ? 'none' : '';
 
   document.getElementById('bookingForm').style.display = 'none';
   document.getElementById('bookingDone').style.display = '';

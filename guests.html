@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>База гостей</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Jost:wght@300;400;500&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="kds-body hs-body">
+
+  <!-- ==========================================================================
+       БАЗА ГОСТЕЙ
+       --------------------------------------------------------------------------
+       Все, кто бронировал, — по номеру телефона: сколько раз были, когда
+       в последний раз, сколько раз не пришли, какие оценки ставили.
+       Персонал добавляет теги (VIP, аллергия…), день рождения и заметки.
+       Именинников ближайших двух недель можно поздравить в WhatsApp
+       одним нажатием — с подарком от заведения.
+       ========================================================================== -->
+
+  <header class="kds-head">
+    <a class="kds-back" id="gbBack" href="hostess.html">&larr; Экран хостес</a>
+    <div class="kds-title">
+      <b>База гостей</b>
+      <span id="gbVenue"></span>
+    </div>
+    <div class="kds-clock">
+      <b id="gbCount">—</b>
+      <span id="gbMode"></span>
+    </div>
+  </header>
+
+  <div class="hs-demo" id="gbDemo" hidden>
+    <b>Демо-режим.</b> Гости и визиты выдуманы, чтобы показать, как выглядит база через пару месяцев работы.
+  </div>
+
+  <div class="hs-bar">
+    <input type="search" class="gb-search" id="gbSearch" placeholder="Имя или телефон" aria-label="Поиск гостя">
+    <div class="hs-filters gb-filters" id="gbFilters"></div>
+    <div class="hs-kpis" id="gbKpis"></div>
+  </div>
+
+  <main class="gb">
+    <section>
+      <div class="gb-bday" id="gbBirthdays"></div>
+      <div class="gb-list" id="gbList"></div>
+    </section>
+    <aside class="gb-card" id="gbCard">
+      <p class="kds-empty">Выберите гостя слева, чтобы увидеть историю визитов, добавить теги и день рождения.</p>
+    </aside>
+  </main>
+
+  <!-- Вход сотрудника (только когда подключена база) -->
+  <div class="overlay" id="gbLogin">
+    <div class="modal">
+      <div class="modal-body">
+        <h2>Вход для сотрудников</h2>
+        <div class="field"><label for="gbEmail">Почта</label><input type="email" id="gbEmail" autocomplete="username"></div>
+        <div class="field"><label for="gbPass">Пароль</label><input type="password" id="gbPass" autocomplete="current-password"></div>
+        <div class="form-error" id="gbLoginError"></div>
+        <button class="btn" type="button" id="gbLoginBtn">Войти</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="hs-toast" id="gbToast" role="status" aria-live="polite"></div>
+
+  <script src="venues.js"></script>
+  <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="bookings-store.js"></script>
+  <script>
+    var venue = getVenue();
+    document.title = 'База гостей — ' + venue.name;
+    document.getElementById('gbVenue').textContent = venue.name;
+    document.getElementById('gbBack').href = pageUrl('hostess', venue.id);
+
+    var TAGS = ['VIP', 'Постоянный гость', 'Аллергия: орехи', 'Без глютена', 'Вегетарианец', 'Дети', 'Большие компании', 'Корпоратив', 'Опаздывает'];
+    var GIFT = (venue.crm && venue.crm.birthdayGift) || 'десерт в подарок';
+    var BDAY_DAYS = 14;
+
+    var state = { all: [], filter: 'all', q: '', open: null };
+
+    function toast(text) {
+      var el = document.getElementById('gbToast');
+      el.textContent = text; el.classList.add('show');
+      setTimeout(function () { el.classList.remove('show'); }, 4000);
+    }
+
+    /* Через сколько дней день рождения (0 — сегодня). Год рождения не важен. */
+    function daysToBirthday(iso) {
+      if (!iso) return null;
+      var p = iso.split('-'), now = new Date();
+      var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      var next = new Date(now.getFullYear(), Number(p[1]) - 1, Number(p[2]));
+      if (next < today) next.setFullYear(now.getFullYear() + 1);
+      return Math.round((next - today) / 86400000);
+    }
+    function daysSince(iso) {
+      if (!iso) return null;
+      var p = iso.split('-');
+      return Math.round((new Date() - new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]))) / 86400000);
+    }
+    function bdayText(n) { return n === 0 ? 'сегодня' : n === 1 ? 'завтра' : 'через ' + n + ' ' + plural(n, 'день', 'дня', 'дней'); }
+    function plural(n, a, b, c) { var l = n % 10, t = n % 100; if (t >= 11 && t <= 14) return c; if (l === 1) return a; if (l >= 2 && l <= 4) return b; return c; }
+
+    function congratsLink(g) {
+      var n = daysToBirthday(g.birthday);
+      var text = g.name + ', ' + (n === 0 ? 'с днём рождения!' : 'скоро ваш день рождения!') + ' Команда ' + venue.name +
+        ' поздравляет вас. Приходите отметить в течение недели — ' + GIFT + ' от нас. ' +
+        'Забронировать стол: ' + siteUrl('venue', { id: venue.id });
+      return waUrl(g.phone, text);
+    }
+    function comebackLink(g) {
+      var text = g.name + ', здравствуйте! Это ' + venue.name + '. Давно вас не видели, мы скучаем 🙂 ' +
+        'Обновили меню — приходите, забронировать стол можно здесь: ' + siteUrl('venue', { id: venue.id });
+      return waUrl(g.phone, text);
+    }
+
+    var FILTERS = [
+      { id: 'all',     text: 'Все',            test: function () { return true; } },
+      { id: 'vip',     text: 'VIP',            test: function (g) { return g.tags.indexOf('VIP') !== -1; } },
+      { id: 'regular', text: 'Постоянные',     test: function (g) { return g.visits >= 3; } },
+      { id: 'bday',    text: 'Именинники',     test: function (g) { var n = daysToBirthday(g.birthday); return n !== null && n <= BDAY_DAYS; } },
+      { id: 'lost',    text: 'Давно не были',  test: function (g) { var d = daysSince(g.lastVisit); return g.visits > 0 && d !== null && d >= 30 && !g.upcoming; } },
+      { id: 'noshow',  text: 'Не приходили',   test: function (g) { return g.noShows > 0; } }
+    ];
+
+    function render() {
+      var list = state.all;
+      document.getElementById('gbCount').textContent = list.length;
+
+      /* Цифры */
+      var regular = list.filter(function (g) { return g.visits >= 3; }).length;
+      var returned = list.filter(function (g) { return g.visits >= 2; }).length;
+      var withVisits = list.filter(function (g) { return g.visits >= 1; }).length;
+      var bdays = list.filter(FILTERS[3].test);
+      document.getElementById('gbKpis').innerHTML = [
+        ['Гостей в базе', list.length], ['Постоянных', regular],
+        ['Вернулись повторно', withVisits ? Math.round(returned / withVisits * 100) + '%' : '—'],
+        ['Именинников за 2 недели', bdays.length]
+      ].map(function (k) { return '<div class="hs-kpi"><span>' + k[0] + '</span><b>' + k[1] + '</b></div>'; }).join('');
+
+      /* Фильтры */
+      var fh = document.getElementById('gbFilters');
+      fh.innerHTML = FILTERS.map(function (f) {
+        return '<button type="button" class="fp-chip' + (f.id === state.filter ? ' on' : '') + '" data-f="' + f.id + '">' + f.text +
+               ' <small>' + list.filter(f.test).length + '</small></button>';
+      }).join('');
+      fh.querySelectorAll('[data-f]').forEach(function (b) { b.onclick = function () { state.filter = b.getAttribute('data-f'); render(); }; });
+
+      /* Именинники — отдельной полосой сверху */
+      document.getElementById('gbBirthdays').innerHTML = bdays.length
+        ? '<h2 class="kds-col-title">Дни рождения <span>ближайшие 2 недели</span></h2><div class="gb-bday-row">' +
+          bdays.sort(function (a, b) { return daysToBirthday(a.birthday) - daysToBirthday(b.birthday); }).map(function (g) {
+            return '<div class="gb-bday-card"><b>🎂 ' + esc(g.name) + '</b><span>' + bdayText(daysToBirthday(g.birthday)) + ' · ' +
+              esc(prettyDate('2000-' + g.birthday.slice(5))) + '</span>' +
+              (g.phone ? '<a class="btn btn-small" href="' + congratsLink(g) + '" target="_blank" rel="noopener">Поздравить в WhatsApp</a>' : '') + '</div>';
+          }).join('') + '</div>'
+        : '';
+
+      /* Список */
+      var f = FILTERS.filter(function (x) { return x.id === state.filter; })[0];
+      var q = state.q.toLowerCase(), qd = q.replace(/\D/g, '');
+      var shown = list.filter(f.test).filter(function (g) {
+        return !q || g.name.toLowerCase().indexOf(q) !== -1 || (qd.length >= 3 && g.key.indexOf(qd) !== -1);
+      }).sort(function (a, b) { return b.visits - a.visits || ((b.lastVisit || '') > (a.lastVisit || '') ? 1 : -1); });
+
+      document.getElementById('gbList').innerHTML = shown.length ? shown.map(function (g) {
+        var n = daysToBirthday(g.birthday);
+        return '<button type="button" class="gb-row' + (state.open === g.key ? ' on' : '') + '" data-key="' + g.key + '">' +
+          '<span class="gb-name">' + esc(g.name) + (n !== null && n <= BDAY_DAYS ? ' 🎂' : '') + '<small>' + esc(g.phone) + '</small></span>' +
+          '<span class="gb-num"><b>' + g.visits + '</b><small>' + plural(g.visits, 'визит', 'визита', 'визитов') + '</small></span>' +
+          '<span class="gb-num"><b>' + (g.lastVisit ? esc(prettyDate(g.lastVisit)) : '—') + '</b><small>последний</small></span>' +
+          '<span class="gb-tags">' + g.tags.map(function (t) { return '<i class="' + (t === 'VIP' ? 'vip' : /Аллерг|глютен/i.test(t) ? 'warn' : '') + '">' + esc(t) + '</i>'; }).join('') +
+            (g.noShows ? '<i class="bad">не пришёл ×' + g.noShows + '</i>' : '') + '</span>' +
+        '</button>';
+      }).join('') : '<p class="kds-empty">Никого не нашли.</p>';
+      document.querySelectorAll('[data-key]').forEach(function (b) {
+        b.onclick = function () { state.open = b.getAttribute('data-key'); render(); };
+      });
+
+      renderCard();
+    }
+
+    function renderCard() {
+      var host = document.getElementById('gbCard');
+      var g = state.all.filter(function (x) { return x.key === state.open; })[0];
+      if (!g) return;
+      var n = daysToBirthday(g.birthday), since = daysSince(g.lastVisit);
+      host.innerHTML =
+        '<div class="gb-card-head"><h2>' + esc(g.name) + '</h2>' +
+          '<a href="tel:' + esc(onlyDigits(g.phone)) + '">' + esc(g.phone) + '</a></div>' +
+        '<div class="gb-stats">' +
+          '<div><b>' + g.visits + '</b><span>визитов</span></div>' +
+          '<div><b>' + (g.avgGuests || '—') + '</b><span>гостей в среднем</span></div>' +
+          '<div><b>' + (g.avgScore ? '★ ' + g.avgScore : '—') + '</b><span>оценка</span></div>' +
+          '<div><b class="' + (g.noShows ? 'bad' : '') + '">' + g.noShows + '</b><span>не пришёл</span></div>' +
+        '</div>' +
+        (g.noShows >= 2 ? '<div class="hs-review">Дважды не пришёл — для следующей брони лучше взять депозит.</div>' : '') +
+        '<div class="field"><label>Теги</label><div class="gb-tagpick">' + TAGS.concat(g.tags.filter(function (t) { return TAGS.indexOf(t) === -1; })).map(function (t) {
+          return '<button type="button" class="fp-chip' + (g.tags.indexOf(t) !== -1 ? ' on' : '') + '" data-tag="' + esc(t) + '">' + esc(t) + '</button>';
+        }).join('') + '<input type="text" id="gbNewTag" placeholder="+ свой тег" maxlength="30"></div></div>' +
+        '<div class="row2">' +
+          '<div class="field"><label for="gbBday">День рождения</label><input type="date" id="gbBday" value="' + esc(g.birthday || '') + '"></div>' +
+          '<div class="field"><label>&nbsp;</label><div class="gb-bday-note">' + (n !== null ? '🎂 ' + bdayText(n) : 'Не указан') + '</div></div>' +
+        '</div>' +
+        '<div class="field"><label for="gbNotes">Заметки для персонала</label><textarea id="gbNotes" rows="3" maxlength="500" placeholder="Любимый стол, что заказывает, о чём просил">' + esc(g.notes) + '</textarea></div>' +
+        '<button class="btn" type="button" id="gbSave">Сохранить</button>' +
+        '<div class="gb-actions">' +
+          (n !== null && n <= BDAY_DAYS ? '<a class="btn btn-coral btn-small" href="' + congratsLink(g) + '" target="_blank" rel="noopener">Поздравить с ДР</a>' : '') +
+          (since !== null && since >= 30 ? '<a class="btn btn-ghost btn-small" href="' + comebackLink(g) + '" target="_blank" rel="noopener">Позвать снова</a>' : '') +
+          '<a class="btn btn-ghost btn-small" href="' + waUrl(g.phone, 'Здравствуйте, ' + g.name + '! Это ' + venue.name + '.') + '" target="_blank" rel="noopener">WhatsApp</a>' +
+        '</div>' +
+        '<h3 class="kds-sub">История</h3>' +
+        '<div class="gb-history">' + (g.bookings.length ? g.bookings.slice(0, 20).map(function (b) {
+          var st = { done: 'был', seated: 'в зале', no_show: 'не пришёл', cancelled: 'отменил', 'new': 'заявка', confirmed: 'ждём', waitlist: 'лист ожидания' }[b.status] || b.status;
+          return '<div class="gb-h"><span>' + esc(prettyDate(b.date)) + ', ' + esc(b.time) + '</span><span>' + b.guests + ' ' + guestWord(b.guests) +
+            (b.tableId ? ' · ' + esc(b.tableId) : '') + '</span><span class="gb-st ' + b.status + '">' + st + '</span></div>';
+        }).join('') : '<p class="kds-empty">Броней ещё не было.</p>') + '</div>';
+
+      host.querySelectorAll('[data-tag]').forEach(function (b) {
+        b.onclick = function () {
+          var t = b.getAttribute('data-tag'), i = g.tags.indexOf(t);
+          if (i === -1) g.tags.push(t); else g.tags.splice(i, 1);
+          b.classList.toggle('on');
+        };
+      });
+      document.getElementById('gbNewTag').addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' || !this.value.trim()) return;
+        g.tags.push(this.value.trim()); this.value = ''; renderCard();
+      });
+      document.getElementById('gbSave').onclick = function () {
+        g.birthday = document.getElementById('gbBday').value || null;
+        g.notes = document.getElementById('gbNotes').value.trim();
+        OrynStore.saveGuest(venue.id, g).then(function () { toast('Сохранено'); render(); })
+          .catch(function (e) { toast('Не сохранилось: ' + e.message); });
+      };
+    }
+
+    document.getElementById('gbSearch').addEventListener('input', function () { state.q = this.value.trim(); render(); });
+
+    function load() {
+      return OrynStore.guestBook(venue.id).then(function (list) {
+        state.all = list;
+        if (!state.open && location.hash.length > 1) state.open = location.hash.slice(1);   // пришли с экрана хостес
+        if (!state.open) {   // по умолчанию открываем ближайшего именинника или самого частого гостя
+          var b = list.filter(FILTERS[3].test).sort(function (a, c) { return daysToBirthday(a.birthday) - daysToBirthday(c.birthday); })[0];
+          if (b) state.open = b.key;
+        }
+        render();
+      }).catch(function (e) {
+        if (/войти|Сессия/.test(e.message)) document.getElementById('gbLogin').classList.add('open');
+        else toast('Нет связи с базой: ' + e.message);
+      });
+    }
+
+    document.getElementById('gbLoginBtn').onclick = function () {
+      OrynStore.signIn(document.getElementById('gbEmail').value.trim(), document.getElementById('gbPass').value)
+        .then(function () { document.getElementById('gbLogin').classList.remove('open'); load(); })
+        .catch(function (e) { document.getElementById('gbLoginError').textContent = e.message; });
+    };
+
+    document.getElementById('gbMode').textContent = OrynStore.live ? 'база подключена' : 'демо-режим';
+    if (!OrynStore.live) {
+      document.getElementById('gbDemo').hidden = false;
+      OrynStore.seedDemo(venue, todayISO());
+      OrynStore.seedHistory(venue);
+    }
+    if (OrynStore.signedIn()) load(); else document.getElementById('gbLogin').classList.add('open');
+    OrynStore.onChange(load);
+  </script>
+</body>
+</html>

@@ -2660,6 +2660,72 @@ ul.a-list { list-style: square; }
 
 
 /* ============================================================================
+   14д. БАЗА ГОСТЕЙ (guests.html) И ЛИСТ ОЖИДАНИЯ
+   ============================================================================ */
+
+.gb-search { min-height: 40px; min-width: 240px; padding: 0 12px; border: 1px solid var(--border); background: #fff; font: inherit; font-size: 15px; }
+.gb-filters { margin-bottom: 0; flex: 1; }
+.gb { display: grid; grid-template-columns: 1.3fr 1fr; gap: 28px; padding: 20px var(--gut) 60px; align-items: start; }
+.gb-bday { margin-bottom: 18px; }
+.gb-bday-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; }
+.gb-bday-card { display: flex; flex-direction: column; gap: 6px; min-width: 210px; padding: 12px 14px; background: #FFF6E5; border: 1px solid #F0DDB5; }
+.gb-bday-card b { color: #4F3509; font-size: 16px; font-weight: 500; }
+.gb-bday-card span { color: #6B4A12; font-size: 13px; }
+.gb-list { display: flex; flex-direction: column; gap: 6px; }
+.gb-row { display: grid; grid-template-columns: 1.4fr 0.6fr 0.8fr 1.6fr; gap: 12px; align-items: center; padding: 12px 14px; background: #fff; border: 1px solid var(--border); text-align: left; font: inherit; cursor: pointer; }
+.gb-row:hover, .gb-row.on { border-color: var(--red); }
+.gb-row.on { box-shadow: inset 3px 0 0 var(--red); }
+.gb-name { color: var(--text); font-size: 16px; font-weight: 500; }
+.gb-name small, .gb-num small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.gb-num b { color: var(--red); font-family: var(--serif); font-size: 20px; font-weight: 500; }
+.gb-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.gb-tags i { padding: 2px 8px; border-radius: 10px; background: var(--sand); color: var(--muted); font-size: 12px; font-style: normal; }
+.gb-tags i.vip { background: var(--red); color: #fff; }
+.gb-tags i.warn { background: #FCEBD3; color: #8A5300; }
+.gb-tags i.bad { background: #FDE8E6; color: #B0322B; }
+.gb-card { position: sticky; top: 84px; display: flex; flex-direction: column; gap: 12px; padding: 22px; background: #fff; border: 1px solid var(--border); }
+.gb-card-head h2 { color: var(--red); font-family: var(--serif); font-size: 30px; font-weight: 500; }
+.gb-card-head a { color: var(--red); text-decoration: underline; }
+.gb-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.gb-stats div { padding: 10px; background: var(--surface); text-align: center; }
+.gb-stats b { display: block; color: var(--red); font-family: var(--serif); font-size: 22px; font-weight: 500; }
+.gb-stats b.bad { color: #B0322B; }
+.gb-stats span { color: var(--muted); font-size: 11px; }
+.gb-tagpick { display: flex; flex-wrap: wrap; gap: 6px; }
+.gb-tagpick input { min-height: 36px; padding: 0 10px; border: 1px dashed var(--border); font: inherit; font-size: 13px; width: 130px; }
+.gb-card textarea { width: 100%; padding: 10px; border: 1px solid var(--border); font: inherit; font-size: 14px; resize: vertical; }
+.gb-bday-note { padding-top: 12px; color: var(--muted); font-size: 14px; }
+.gb-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.gb-history { display: flex; flex-direction: column; }
+.gb-h { display: grid; grid-template-columns: 1.2fr 1fr auto; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+.gb-st { font-size: 12px; color: var(--muted); }
+.gb-st.no_show { color: #B0322B; }
+.gb-st.done { color: #11694C; }
+
+.hs-guest { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; font-size: 13px; }
+.hs-guest > a { color: var(--red); font-weight: 500; text-decoration: none; border-bottom: 1px dotted var(--red); }
+.hs-gnote { flex-basis: 100%; color: var(--muted); font-style: italic; }
+.hs-card.st-wait { border-left-color: #7A6BB0; }
+.hs-pill.wait { background: #ECE8F6; color: #4E3F8A; }
+
+.lang-switch { display: inline-flex; margin-left: 12px; border: 1px solid currentColor; vertical-align: middle; }
+.lang-switch button { padding: 2px 8px; border: none; background: none; color: inherit; font: inherit; font-size: 11px; letter-spacing: 0.06em; cursor: pointer; opacity: 0.6; }
+.lang-switch button.on { opacity: 1; background: currentColor; }
+.lang-switch button.on { color: inherit; }
+.gx-brand .lang-switch { margin: 10px auto 0; display: flex; width: max-content; color: var(--red); }
+.lang-switch button.on { background: var(--red); color: #fff; opacity: 1; }
+.wl-box { margin-top: 14px; padding: 14px 16px; border: 1px dashed var(--red); background: #fff; }
+.wl-box b { color: var(--red); }
+.wl-box p { margin: 6px 0 10px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+
+@media (max-width: 1000px) {
+  .gb { grid-template-columns: 1fr; }
+  .gb-card { position: static; }
+  .gb-row { grid-template-columns: 1fr 1fr; }
+}
+
+
+/* ============================================================================
    15. ПОДВАЛ
    ----------------------------------------------------------------------------
    Как у ONYX: сверху тёмно-синяя бегущая строка «Забронировать стол»,

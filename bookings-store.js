@@ -19,6 +19,7 @@
    kind: 'table' — обычная бронь, 'banquet' — банкет (детали в banquet).
 
    Статусы брони:
+     waitlist   — лист ожидания: свободного стола не было, ждёт звонка
      new        — заявка с сайта, ещё не подтвердили
      confirmed  — администратор подтвердил
      seated     — гости пришли и сидят
@@ -35,6 +36,7 @@ var OrynStore = (function () {
 
   var DEMO_KEY = 'oryn.bookings.v1';
   var FEEDBACK_KEY = 'oryn.feedback.v1';
+  var GUESTS_KEY = 'oryn.guests.v1';
   var AUTH_KEY = 'oryn.auth.v1';
 
   /* Брони, которые занимают стол (остальные стол не держат) */
@@ -57,7 +59,7 @@ var OrynStore = (function () {
       source: b.source || 'site', status: b.status || 'new',
       kind: b.kind || 'table', deposit: b.deposit || 0,
       deposit_status: b.depositStatus || 'none', deposit_due: b.depositDue || null,
-      banquet: b.banquet || null
+      banquet: b.banquet || null, birthday: b.birthday || null
     };
   }
   function fromRow(r) {
@@ -70,7 +72,8 @@ var OrynStore = (function () {
       remindedAt: r.reminded_at, reviewAskedAt: r.review_asked_at,
       guestReply: r.guest_reply, guestReplyAt: r.guest_reply_at,
       kind: r.kind || 'table', deposit: r.deposit || 0, depositStatus: r.deposit_status || 'none',
-      depositDue: r.deposit_due, depositPaidAt: r.deposit_paid_at, banquet: r.banquet
+      depositDue: r.deposit_due, depositPaidAt: r.deposit_paid_at, banquet: r.banquet,
+      birthday: r.birthday
     };
   }
 
@@ -161,6 +164,11 @@ var OrynStore = (function () {
       var list = demoAll();
       list.push(booking);
       demoSave(list);
+      if (booking.birthday && booking.phone) {   // день рождения из формы — в карточку гостя
+        var prof = profilesDemo(), key = booking.venueId + ':' + phoneKey(booking.phone);
+        prof[key] = Object.assign({ name: booking.name }, prof[key], { birthday: booking.birthday });
+        localStorage.setItem(GUESTS_KEY, JSON.stringify(prof));
+      }
       return Promise.resolve(booking);
     }
     /* Гость не вошёл в систему: anon может только добавить строку, не читать.
@@ -254,7 +262,7 @@ var OrynStore = (function () {
      LIVE: опрашиваем базу раз в 15 секунд — для планшета хостес достаточно. */
   function onChange(cb) {
     if (!LIVE) {
-      window.addEventListener('storage', function (e) { if (e.key === DEMO_KEY || e.key === FEEDBACK_KEY) cb(); });
+      window.addEventListener('storage', function (e) { if (e.key === DEMO_KEY || e.key === FEEDBACK_KEY || e.key === GUESTS_KEY) cb(); });
       return;
     }
     setInterval(function () { if (!document.hidden) cb(); }, 15000);
@@ -362,7 +370,8 @@ var OrynStore = (function () {
     if (!LIVE) {
       var all = demoAll();
       all.forEach(function (b) {
-        if (b.id !== id || ['new', 'confirmed'].indexOf(b.status) === -1) return;
+        if (b.id !== id || ['new', 'confirmed', 'waitlist'].indexOf(b.status) === -1) return;
+        if (b.status === 'waitlist' && answer !== 'cancel') return;
         b.guestReply = answer === 'cancel' ? 'cancelled' : 'confirmed';
         b.guestReplyAt = new Date().toISOString();
         b.status = answer === 'cancel' ? 'cancelled' : 'confirmed';
@@ -406,11 +415,149 @@ var OrynStore = (function () {
     });
   }
 
+  /* ------------------------------------------------------------------------
+     БАЗА ГОСТЕЙ
+     ------------------------------------------------------------------------
+     Гость = телефон. Карточку собираем из всех его броней в заведении:
+     визиты, неявки, отмены, средняя компания, оценки. Поверх — то, что
+     вписал персонал: теги (VIP, аллергия…), день рождения, заметки.
+     Ключ гостя — последние 10 цифр телефона: «8 701…» и «+7 701…» — один человек.
+     ------------------------------------------------------------------------ */
+  function phoneKey(phone) {
+    var d = String(phone || '').replace(/\D/g, '');
+    return d.length >= 10 ? d.slice(-10) : d;
+  }
+  function profilesDemo() {
+    try { return JSON.parse(localStorage.getItem(GUESTS_KEY)) || {}; } catch (e) { return {}; }
+  }
+
+  /* Свести брони, карточки и оценки в список гостей */
+  function buildGuests(bookings, profiles, feedback) {
+    var map = {}, today = new Date().toISOString().slice(0, 10);
+    var fbBy = {};
+    (feedback || []).forEach(function (f) { fbBy[f.bookingId] = f; });
+    bookings.forEach(function (b) {
+      var k = phoneKey(b.phone);
+      if (!k || b.source === 'walkin') return;
+      var g = map[k] || (map[k] = { key: k, name: b.name, phone: b.phone, visits: 0, noShows: 0, cancels: 0,
+        upcoming: 0, guestsSum: 0, firstVisit: null, lastVisit: null, scores: [], bookings: [], spentDeposits: 0 });
+      g.bookings.push(b);
+      if (b.date >= (g.lastSeen || '')) { g.name = b.name; g.phone = b.phone; g.lastSeen = b.date; }
+      if (b.status === 'done' || b.status === 'seated') {
+        g.visits++; g.guestsSum += b.guests;
+        if (!g.firstVisit || b.date < g.firstVisit) g.firstVisit = b.date;
+        if (!g.lastVisit || b.date > g.lastVisit) g.lastVisit = b.date;
+      }
+      if (b.status === 'no_show') g.noShows++;
+      if (b.status === 'cancelled') g.cancels++;
+      if ((b.status === 'new' || b.status === 'confirmed' || b.status === 'waitlist') && b.date >= today) g.upcoming++;
+      if (fbBy[b.id]) g.scores.push(fbBy[b.id].score);
+    });
+    Object.keys(profiles || {}).forEach(function (k) {
+      var p = profiles[k];
+      var g = map[k] || (map[k] = { key: k, name: p.name || '', phone: p.phone || '', visits: 0, noShows: 0, cancels: 0,
+        upcoming: 0, guestsSum: 0, firstVisit: null, lastVisit: null, scores: [], bookings: [] });
+      g.tags = p.tags || []; g.birthday = p.birthday || null; g.notes = p.notes || '';
+      if (p.name) g.name = p.name;
+    });
+    return Object.keys(map).map(function (k) {
+      var g = map[k];
+      g.tags = g.tags || []; g.birthday = g.birthday || null; g.notes = g.notes || '';
+      g.avgGuests = g.visits ? Math.round(g.guestsSum / g.visits * 10) / 10 : 0;
+      g.avgScore = g.scores.length ? Math.round(g.scores.reduce(function (a, b) { return a + b; }, 0) / g.scores.length * 10) / 10 : null;
+      g.bookings.sort(function (a, b) { return (a.date + a.time) < (b.date + b.time) ? 1 : -1; });
+      return g;
+    });
+  }
+
+  function guestBook(venueId) {
+    if (!LIVE) {
+      var prof = profilesDemo(), mine = {};
+      Object.keys(prof).forEach(function (k) {
+        if (k.indexOf(venueId + ':') === 0) mine[k.slice(venueId.length + 1)] = prof[k];
+      });
+      return Promise.resolve(buildGuests(
+        demoAll().filter(function (b) { return b.venueId === venueId; }), mine,
+        feedbackDemoAll().filter(function (f) { return f.venueId === venueId; })));
+    }
+    var since = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10);
+    return Promise.all([
+      userFetch('/rest/v1/bookings?venue_id=eq.' + encodeURIComponent(venueId) + '&date=gte.' + since +
+                '&select=id,venue_id,table_id,date,time,guests,name,phone,note,status,source,kind,deposit,deposit_status&order=date.desc&limit=5000'),
+      userFetch('/rest/v1/guests?venue_id=eq.' + encodeURIComponent(venueId)),
+      feedbackFor(venueId, null)
+    ]).then(function (r) {
+      var prof = {};
+      r[1].forEach(function (p) { prof[p.phone_key] = { name: p.name, phone: p.phone, birthday: p.birthday, tags: p.tags, notes: p.notes }; });
+      return buildGuests(r[0].map(fromRow), prof, r[2]);
+    });
+  }
+
+  /* Сохранить то, что вписал персонал: теги, ДР, заметки */
+  function saveGuest(venueId, g) {
+    var k = phoneKey(g.phone || g.key);
+    var data = { name: g.name, phone: g.phone, birthday: g.birthday || null, tags: g.tags || [], notes: g.notes || '' };
+    if (!LIVE) {
+      var prof = profilesDemo();
+      prof[venueId + ':' + k] = data;
+      localStorage.setItem(GUESTS_KEY, JSON.stringify(prof));
+      return Promise.resolve();
+    }
+    return userFetch('/rest/v1/guests?on_conflict=venue_id,phone_key', {
+      method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: { venue_id: venueId, phone_key: k, name: data.name, phone: data.phone,
+              birthday: data.birthday, tags: data.tags, notes: data.notes }
+    });
+  }
+
+  /* Демо: история визитов за два месяца и карточки — чтобы база гостей
+     на встрече выглядела живой. Один раз на браузер. */
+  function seedHistory(venue) {
+    if (LIVE || localStorage.getItem('oryn.history.v1')) return;
+    var all = demoAll(), fb = feedbackDemoAll(), prof = profilesDemo();
+    var tables = venue.hall.tables.filter(function (t) { return t.shape !== 'stool'; });
+    function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+    function daysAgo(n) { var d = new Date(); d.setDate(d.getDate() - n); return iso(d); }
+    function md(n) { var d = new Date(); d.setDate(d.getDate() + n); return '1990-' + iso(d).slice(5); }
+    var people = [
+      // имя, телефон, визитов, неявок, гостей, теги, ДР через N дней (null — нет), заметка
+      ['Айгерим', '+7 701 555 12 40', 7, 0, 2, ['VIP', 'Годовщины'], 3, 'Любит стол Д1, всегда десерт «Павлова»'],
+      ['Данияр',  '+7 707 318 44 02', 4, 1, 4, [], 12, ''],
+      ['Тимур',   '+7 701 118 90 03', 3, 0, 4, ['Аллергия: орехи'], null, 'Предупреждать кухню про орехи'],
+      ['Ерлан',   '+7 702 640 77 19', 5, 0, 6, ['Большие компании'], 1, ''],
+      ['Мадина',  '+7 775 902 11 87', 2, 2, 3, ['Опаздывает'], null, 'Дважды не пришла — брать депозит'],
+      ['Жанна',   '+7 708 431 52 28', 1, 0, 5, [], 0, ''],
+      ['Гульнара','+7 701 733 20 14', 9, 0, 2, ['VIP', 'Постоянный гость'], 25, 'Пьёт только зелёный чай'],
+      ['Асель',   '+7 701 404 88 12', 2, 0, 20, ['Корпоратив'], 40, 'Компания «Астана Логистик» (демо)']
+    ];
+    people.forEach(function (p, i) {
+      for (var v = 0; v < p[2] + p[3]; v++) {
+        var t = tables[(i * 3 + v) % tables.length];
+        all.push({ id: uuid(), venueId: venue.id, tableId: t.id, date: daysAgo(4 + v * 7 + i), time: ['13:00', '19:00', '20:00', '19:30'][v % 4],
+          guests: p[4], name: p[0], phone: p[1], note: '', source: v % 2 ? 'phone' : 'site',
+          status: v < p[3] ? 'no_show' : 'done', createdAt: new Date().toISOString(), demo: true });
+        if (v === p[3] && i !== 4) fb.push({ id: uuid(), bookingId: all[all.length - 1].id, venueId: venue.id,
+          score: i === 1 ? 4 : 5, text: '', createdAt: new Date().toISOString(), demo: true });
+      }
+      prof[venue.id + ':' + phoneKey(p[1])] = { name: p[0], phone: p[1], tags: p[5],
+        birthday: p[6] === null ? null : md(p[6]), notes: p[7] };
+    });
+    /* Лист ожидания на сегодня */
+    all.push({ id: uuid(), venueId: venue.id, tableId: null, date: iso(new Date()), time: '21:30', guests: 4,
+      name: 'Самат', phone: '+7 747 310 22 41', note: 'Можно и в 22:00', source: 'site', status: 'waitlist',
+      createdAt: new Date().toISOString(), demo: true });
+    demoSave(all);
+    localStorage.setItem(FEEDBACK_KEY, JSON.stringify(fb));
+    localStorage.setItem(GUESTS_KEY, JSON.stringify(prof));
+    localStorage.setItem('oryn.history.v1', '1');
+  }
+
   return {
     live: LIVE, ACTIVE: ACTIVE,
     create: create, busy: busy, list: list, update: update,
     signIn: signIn, signOut: signOut, signedIn: signedIn, userEmail: userEmail,
     onChange: onChange, seedDemo: seedDemo,
-    guestGet: guestGet, guestRespond: guestRespond, sendFeedback: sendFeedback, feedbackFor: feedbackFor
+    guestGet: guestGet, guestRespond: guestRespond, sendFeedback: sendFeedback, feedbackFor: feedbackFor,
+    phoneKey: phoneKey, guestBook: guestBook, saveGuest: saveGuest, seedHistory: seedHistory
   };
 })();
