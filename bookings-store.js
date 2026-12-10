@@ -14,6 +14,10 @@
        браузера. Удобно для показа: открыли сайт и экран хостес в двух
        вкладках — бронь с сайта сразу появляется у хостес.
 
+   Депозит (depositStatus): none — не нужен, required — ждём оплату,
+   invoiced — счёт в Kaspi выставлен, paid — оплачен, refunded — вернули.
+   kind: 'table' — обычная бронь, 'banquet' — банкет (детали в banquet).
+
    Статусы брони:
      new        — заявка с сайта, ещё не подтвердили
      confirmed  — администратор подтвердил
@@ -50,7 +54,10 @@ var OrynStore = (function () {
       id: b.id, venue_id: b.venueId, table_id: b.tableId || null,
       date: b.date, time: b.time, guests: b.guests,
       name: b.name, phone: b.phone, note: b.note || null, event: b.event || null,
-      source: b.source || 'site', status: b.status || 'new'
+      source: b.source || 'site', status: b.status || 'new',
+      kind: b.kind || 'table', deposit: b.deposit || 0,
+      deposit_status: b.depositStatus || 'none', deposit_due: b.depositDue || null,
+      banquet: b.banquet || null
     };
   }
   function fromRow(r) {
@@ -61,7 +68,9 @@ var OrynStore = (function () {
       source: r.source, status: r.status,
       createdAt: r.created_at, seatedAt: r.seated_at, updatedAt: r.updated_at,
       remindedAt: r.reminded_at, reviewAskedAt: r.review_asked_at,
-      guestReply: r.guest_reply, guestReplyAt: r.guest_reply_at
+      guestReply: r.guest_reply, guestReplyAt: r.guest_reply_at,
+      kind: r.kind || 'table', deposit: r.deposit || 0, depositStatus: r.deposit_status || 'none',
+      depositDue: r.deposit_due, depositPaidAt: r.deposit_paid_at, banquet: r.banquet
     };
   }
 
@@ -219,6 +228,9 @@ var OrynStore = (function () {
     if ('seatedAt' in patch) row.seated_at = patch.seatedAt;
     if ('remindedAt' in patch) row.reminded_at = patch.remindedAt;
     if ('reviewAskedAt' in patch) row.review_asked_at = patch.reviewAskedAt;
+    if ('depositStatus' in patch) row.deposit_status = patch.depositStatus;
+    if ('depositPaidAt' in patch) row.deposit_paid_at = patch.depositPaidAt;
+    if ('deposit' in patch) row.deposit = patch.deposit;
     return userFetch('/rest/v1/bookings?id=eq.' + id, {
       method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: row
     });
@@ -292,6 +304,22 @@ var OrynStore = (function () {
       if (scores[p[0]]) fb.push({ id: uuid(), bookingId: all[all.length - 1].id, venueId: venue.id,
         score: scores[p[0]][0], text: scores[p[0]][1], createdAt: now.toISOString(), demo: true });
     });
+    /* Депозит у большой компании и банкет — чтобы было видно, как это выглядит */
+    all.forEach(function (b) {
+      if (b.demo && b.date === date && b.name === 'Ерлан') { b.deposit = 30000; b.depositStatus = 'paid'; b.depositPaidAt = now.toISOString(); }
+      if (b.demo && b.date === date && b.name === 'Жанна') {
+        b.deposit = 25000; b.depositStatus = 'required';
+        b.depositDue = new Date(now.getTime() + 35 * 60000).toISOString();
+      }
+    });
+    all.push({
+      id: uuid(), venueId: venue.id, tableId: null, date: date, time: slot(nowMin + 180), guests: 24,
+      name: 'Асель', phone: '+7 701 404 88 12', note: 'Нужен проектор для презентации', source: 'site',
+      status: 'confirmed', kind: 'banquet', event: 'Банкет: Корпоратив',
+      deposit: 130000, depositStatus: 'invoiced', createdAt: now.toISOString(), demo: true,
+      banquet: { format: 'Корпоратив', company: 'Астана Логистик (демо)', hall: 'Диванная зона',
+                 packageName: 'Банкет', pricePerGuest: 18000, extras: ['Торт на заказ'], total: 457000, prepay: 137000 }
+    });
     demoSave(all);
     localStorage.setItem(FEEDBACK_KEY, JSON.stringify(fb));
   }
@@ -318,7 +346,9 @@ var OrynStore = (function () {
       var b = demoAll().filter(function (x) { return x.id === id; })[0];
       return Promise.resolve(b ? {
         id: b.id, venueId: b.venueId, tableId: b.tableId, date: b.date, time: b.time,
-        guests: b.guests, name: b.name, status: b.status, guestReply: b.guestReply
+        guests: b.guests, name: b.name, status: b.status, guestReply: b.guestReply,
+        kind: b.kind || 'table', deposit: b.deposit || 0, depositStatus: b.depositStatus || 'none',
+        depositDue: b.depositDue, banquet: b.banquet
       } : null);
     }
     return rpc('guest_booking', { p_id: id }).then(function (rows) {

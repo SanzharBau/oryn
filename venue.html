@@ -159,7 +159,8 @@
       '<div class="eyebrow lined">О заведении</div>' +
       (about.tagline ? '<div class="about-tagline">' + esc(about.tagline) + '</div>' : '') +
       (about.story   ? '<div class="about-story">'   + esc(about.story)   + '</div>' : '') +
-      '<button class="btn btn-light" type="button" id="aboutBookBtn">Забронировать стол</button>';
+      '<button class="btn btn-light" type="button" id="aboutBookBtn">Забронировать стол</button>' +
+      (venue.banquet ? ' <a class="btn btn-light" href="' + pageUrl('banquet', venue.id) + '">Банкеты и корпоративы</a>' : '');
     document.getElementById('sec-overview').insertAdjacentHTML('beforeend',
       circlePhotosHtml([venue.menuCover, about.heroPhoto || venue.cover, venue.menuCover]));
     document.getElementById('aboutBookBtn').addEventListener('click', function () { openBooking(null); });

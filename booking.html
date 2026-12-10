@@ -41,9 +41,13 @@
       '<b>' + esc(venue.name) + '</b><span>' + esc((venue.contacts && venue.contacts.address) || venue.location || '') + '</span>';
 
     function details(b) {
+      var open = b.status === 'new' || b.status === 'confirmed';
       return '<div class="gx-when">' + esc(prettyDate(b.date)) + ', ' + esc(b.time) + '</div>' +
-        '<div class="gx-meta">' + b.guests + ' ' + guestWord(b.guests) +
-        (b.tableId ? ' · стол ' + esc(b.tableId) : '') + ' · на имя ' + esc(b.name) + '</div>';
+        '<div class="gx-meta">' + (b.kind === 'banquet' ? 'Банкет · ' : '') + b.guests + ' ' + guestWord(b.guests) +
+        (b.tableId ? ' · стол ' + esc(b.tableId) : '') + ' · на имя ' + esc(b.name) + '</div>' +
+        (b.banquet ? '<div class="gx-meta">' + esc(b.banquet.format || '') + ' · ' + esc(b.banquet.packageName || '') +
+                     ' · итого ' + money(b.banquet.total) + '</div>' : '') +
+        (b.deposit && open && b.depositStatus !== 'none' ? depositPayHtml(venue, b) : '');
     }
 
     function show(b, justAnswered) {
@@ -103,6 +107,12 @@
 
     if (!bookingId) show(null);
     else OrynStore.guestGet(bookingId).then(function (b) { show(b); }).catch(function () { show(null); });
+
+    /* Ждём оплату депозита: раз в 20 секунд проверяем, не отметил ли администратор */
+    if (bookingId) setInterval(function () {
+      if (document.hidden || !card.querySelector('.dep-box:not(.paid)')) return;
+      OrynStore.guestGet(bookingId).then(function (b) { if (b && b.depositStatus === 'paid') show(b); });
+    }, 20000);
   </script>
 </body>
 </html>

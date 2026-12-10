@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Банкеты и корпоративы</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Jost:wght@300;400;500&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- ==========================================================================
+       БАНКЕТЫ И КОРПОРАТИВЫ
+       --------------------------------------------------------------------------
+       Гость сам считает праздник: гости × пакет меню + дополнительно.
+       Видит итог и предоплату, оставляет заявку. Заявка приходит
+       менеджеру в Telegram и на экран хостес с пометкой «Банкет».
+       Цены и пакеты — в venues.js, блок banquet.
+       ========================================================================== -->
+
+  <div id="nav"></div>
+  <div id="hero"></div>
+  <div id="localNav"></div>
+
+  <div class="container bq">
+    <div class="bq-form">
+      <div class="eyebrow lined">Шаг 1</div>
+      <h2 class="bq-h">Когда и сколько гостей</h2>
+      <div class="row3">
+        <div class="field"><label for="bqDate">Дата</label><input type="date" id="bqDate"></div>
+        <div class="field"><label for="bqTime">Начало</label><input type="time" id="bqTime" value="19:00" step="1800"></div>
+        <div class="field"><label for="bqGuests">Гостей</label><input type="number" id="bqGuests" value="20"></div>
+      </div>
+      <div class="field"><label>Повод</label><div class="fp-chips" id="bqFormats"></div></div>
+
+      <div class="eyebrow lined">Шаг 2</div>
+      <h2 class="bq-h">Где сядете</h2>
+      <div class="bq-options" id="bqHalls"></div>
+
+      <div class="eyebrow lined">Шаг 3</div>
+      <h2 class="bq-h">Меню на гостя</h2>
+      <div class="bq-options" id="bqPackages"></div>
+
+      <div class="eyebrow lined">Шаг 4</div>
+      <h2 class="bq-h">Дополнительно</h2>
+      <div class="bq-extras" id="bqExtras"></div>
+
+      <div class="eyebrow lined">Шаг 5</div>
+      <h2 class="bq-h">Контакты</h2>
+      <div class="row2">
+        <div class="field"><label for="bqName">Имя</label><input type="text" id="bqName" autocomplete="name"></div>
+        <div class="field"><label for="bqPhone">Телефон</label><input type="tel" id="bqPhone" placeholder="+7 701 234 56 78" autocomplete="tel"></div>
+      </div>
+      <div class="field"><label for="bqCompany">Компания <span class="field-opt">— для корпоратива, необязательно</span></label><input type="text" id="bqCompany"></div>
+      <div class="field"><label for="bqNote">Пожелания</label><input type="text" id="bqNote" maxlength="300" placeholder="Сцена, проектор, детское меню, без алкоголя…"></div>
+    </div>
+
+    <aside class="bq-sum" id="bqSum"></aside>
+  </div>
+
+  <footer id="siteFooter"></footer>
+
+  <script src="venues.js"></script>
+  <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="bookings-store.js"></script>
+  <script>
+    var venue = initVenuePage('banquet');
+    var cfg = venue.banquet;
+    var pick = { format: cfg.formats[0], hall: (cfg.halls[1] || cfg.halls[0]).id, pkg: cfg.packages[1] ? cfg.packages[1].id : cfg.packages[0].id, extras: {} };
+
+    var guestsInput = document.getElementById('bqGuests');
+    guestsInput.min = cfg.minGuests; guestsInput.max = cfg.maxGuests;
+    var dateInput = document.getElementById('bqDate');
+    dateInput.min = todayISO();
+    dateInput.value = (function () {    // по умолчанию — ближайшая пятница через неделю
+      var d = new Date(); d.setDate(d.getDate() + 7 + ((5 - d.getDay() + 7) % 7));
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    })();
+
+    function byId(list, id) { return list.filter(function (x) { return x.id === id; })[0]; }
+
+    function renderChoices() {
+      document.getElementById('bqFormats').innerHTML = cfg.formats.map(function (f) {
+        return '<button type="button" class="fp-chip' + (f === pick.format ? ' on' : '') + '" data-format="' + esc(f) + '">' + esc(f) + '</button>';
+      }).join('');
+      document.getElementById('bqHalls').innerHTML = cfg.halls.map(function (h) {
+        return '<button type="button" class="bq-opt' + (h.id === pick.hall ? ' on' : '') + '" data-hall="' + h.id + '">' +
+          '<b>' + esc(h.name) + '</b><span>' + esc(h.guests) + ' гостей</span><small>' + esc(h.note || '') + '</small></button>';
+      }).join('');
+      document.getElementById('bqPackages').innerHTML = cfg.packages.map(function (p) {
+        return '<button type="button" class="bq-opt' + (p.id === pick.pkg ? ' on' : '') + '" data-pkg="' + p.id + '">' +
+          '<b>' + esc(p.name) + '</b><span>' + money(p.price) + ' / гость</span><small>' + esc(p.items) + '</small></button>';
+      }).join('');
+      document.getElementById('bqExtras').innerHTML = cfg.extras.map(function (x) {
+        return '<label class="bq-extra"><input type="checkbox" data-extra="' + x.id + '"' + (pick.extras[x.id] ? ' checked' : '') + '>' +
+          '<span>' + esc(x.name) + '</span><b>' + money(x.price) + '</b></label>';
+      }).join('');
+
+      document.querySelectorAll('[data-format]').forEach(function (b) { b.onclick = function () { pick.format = b.getAttribute('data-format'); update(); }; });
+      document.querySelectorAll('[data-hall]').forEach(function (b) { b.onclick = function () { pick.hall = b.getAttribute('data-hall'); update(); }; });
+      document.querySelectorAll('[data-pkg]').forEach(function (b) { b.onclick = function () { pick.pkg = b.getAttribute('data-pkg'); update(); }; });
+      document.querySelectorAll('[data-extra]').forEach(function (c) { c.onchange = function () { pick.extras[c.getAttribute('data-extra')] = c.checked; update(); }; });
+    }
+
+    function calc() {
+      var guests = Math.max(1, Number(guestsInput.value) || 0);
+      var pkg = byId(cfg.packages, pick.pkg);
+      var menu = pkg.price * guests;
+      var extras = cfg.extras.filter(function (x) { return pick.extras[x.id]; });
+      var extraSum = extras.reduce(function (s, x) { return s + x.price; }, 0);
+      var total = menu + extraSum;
+      return { guests: guests, pkg: pkg, menu: menu, extras: extras, total: total,
+               prepay: Math.round(total * (cfg.prepayPercent || 30) / 100 / 1000) * 1000 };
+    }
+
+    function renderSum() {
+      var c = calc(), hall = byId(cfg.halls, pick.hall);
+      document.getElementById('bqSum').innerHTML =
+        '<div class="bq-sum-in">' +
+          '<div class="eyebrow">Ваш праздник</div>' +
+          '<div class="bq-sum-title">' + esc(pick.format) + '</div>' +
+          '<div class="bq-row"><span>' + esc(prettyDate(dateInput.value)) + ', ' + esc(document.getElementById('bqTime').value) + '</span><span>' + esc(hall.name) + '</span></div>' +
+          '<div class="bq-row"><span>' + esc(c.pkg.name) + ' × ' + c.guests + ' ' + guestWord(c.guests) + '</span><b>' + money(c.menu) + '</b></div>' +
+          c.extras.map(function (x) { return '<div class="bq-row"><span>' + esc(x.name) + '</span><b>' + money(x.price) + '</b></div>'; }).join('') +
+          '<div class="bq-row bq-total"><span>Итого</span><b>' + money(c.total) + '</b></div>' +
+          '<div class="bq-row"><span>На гостя</span><span>' + money(c.total / c.guests) + '</span></div>' +
+          '<div class="bq-prepay">Предоплата ' + (cfg.prepayPercent || 30) + '% — <b>' + money(c.prepay) + '</b><br>' +
+            '<span>закрепляет дату. Оплата через Kaspi после звонка менеджера, остаток — в день праздника.</span></div>' +
+          '<div class="form-error" id="bqError"></div>' +
+          '<button class="btn btn-coral" type="button" id="bqSend">Отправить заявку</button>' +
+          '<p class="bq-small">Это предварительный расчёт. Менеджер перезвонит, уточнит меню и пришлёт счёт.</p>' +
+        '</div>';
+      document.getElementById('bqSend').onclick = send;
+    }
+
+    function update() { renderChoices(); renderSum(); }
+
+    ['bqDate', 'bqTime', 'bqGuests'].forEach(function (id) {
+      document.getElementById(id).addEventListener('input', renderSum);
+    });
+
+    function send() {
+      var err = document.getElementById('bqError');
+      var c = calc();
+      var name = document.getElementById('bqName').value.trim();
+      var phone = document.getElementById('bqPhone').value.trim();
+      if (!dateInput.value || dateInput.value < todayISO()) { err.textContent = 'Выберите дату'; return; }
+      if (c.guests < cfg.minGuests) { err.textContent = 'Банкет — от ' + cfg.minGuests + ' гостей. Для компании поменьше забронируйте стол.'; return; }
+      if (c.guests > cfg.maxGuests) { err.textContent = 'Больше ' + cfg.maxGuests + ' гостей — позвоните нам, обсудим.'; return; }
+      if (name.length < 2) { err.textContent = 'Введите имя'; document.getElementById('bqName').focus(); return; }
+      if (onlyDigits(phone).length < 10) { err.textContent = 'Введите телефон полностью'; document.getElementById('bqPhone').focus(); return; }
+
+      var hall = byId(cfg.halls, pick.hall);
+      var company = document.getElementById('bqCompany').value.trim();
+      var booking = {
+        venueId: venue.id, kind: 'banquet', source: 'site',
+        date: dateInput.value, time: document.getElementById('bqTime').value || '19:00',
+        guests: c.guests, name: name, phone: phone,
+        note: document.getElementById('bqNote').value.trim(),
+        event: 'Банкет: ' + pick.format,
+        deposit: c.prepay, depositStatus: 'required',
+        banquet: {
+          format: pick.format, company: company || null, hall: hall.name,
+          packageName: c.pkg.name, pricePerGuest: c.pkg.price,
+          extras: c.extras.map(function (x) { return x.name; }), total: c.total, prepay: c.prepay
+        }
+      };
+      var btn = document.getElementById('bqSend');
+      btn.disabled = true; btn.textContent = 'Отправляем…';
+      OrynStore.create(booking).then(function (saved) {
+        document.getElementById('bqSum').innerHTML =
+          '<div class="bq-sum-in"><div class="tick">&#127881;</div><div class="bq-sum-title">Заявка отправлена</div>' +
+          '<p>Менеджер перезвонит в течение часа в рабочее время, уточнит меню и пришлёт счёт на предоплату ' + money(c.prepay) + ' в Kaspi.</p>' +
+          '<a class="btn" href="' + siteUrl('booking', { id: venue.id, b: saved.id }) + '">Страница заявки</a></div>';
+      }).catch(function () {
+        btn.disabled = false; btn.textContent = 'Отправить заявку';
+        err.textContent = 'Не получилось отправить. Попробуйте ещё раз или позвоните нам.';
+      });
+    }
+
+    update();
+  </script>
+</body>
+</html>

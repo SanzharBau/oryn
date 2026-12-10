@@ -2606,6 +2606,60 @@ ul.a-list { list-style: square; }
 
 
 /* ============================================================================
+   14г. ДЕПОЗИТ И БАНКЕТЫ
+   ============================================================================ */
+
+.dep-note { display: none; margin: 4px 0 12px; padding: 10px 12px; background: #FFF6E5; color: #6B4A12; font-size: 14px; line-height: 1.45; }
+.dep-box { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; padding: 14px 16px; background: #FFF6E5; border: 1px solid #F0DDB5; color: #6B4A12; text-align: left; font-size: 14px; line-height: 1.45; }
+.dep-box b { color: #4F3509; font-size: 17px; }
+.dep-box .btn { width: 100%; }
+.dep-box.paid { background: #E3F4EC; border-color: #BFE3D1; color: #11694C; }
+.dep-box.paid b { color: #0B5139; }
+.dep-how { font-weight: 500; }
+
+.bq { display: grid; grid-template-columns: 1.6fr 1fr; gap: 40px; align-items: start; padding-top: 50px; padding-bottom: 80px; }
+.bq-form .eyebrow { margin-top: 34px; }
+.bq-form .eyebrow:first-child { margin-top: 0; }
+.bq-h { margin: 6px 0 16px; color: var(--red); font-family: var(--serif); font-size: 30px; font-weight: 500; }
+.row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.bq-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.bq-opt { display: flex; flex-direction: column; gap: 4px; padding: 16px; border: 1px solid var(--border); background: #fff; text-align: left; font: inherit; cursor: pointer; transition: border-color 0.2s, box-shadow 0.2s; }
+.bq-opt:hover { border-color: var(--red); }
+.bq-opt.on { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); background: var(--sand); }
+.bq-opt b { color: var(--red); font-family: var(--serif); font-size: 22px; font-weight: 500; }
+.bq-opt span { color: var(--text); font-size: 14px; font-weight: 500; }
+.bq-opt small { color: var(--muted); font-size: 13px; line-height: 1.4; }
+.bq-extras { display: flex; flex-direction: column; gap: 8px; }
+.bq-extra { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); background: #fff; cursor: pointer; }
+.bq-extra span { flex: 1; }
+.bq-extra b { color: var(--red); font-weight: 500; }
+.bq-sum { position: sticky; top: 100px; }
+.bq-sum-in { display: flex; flex-direction: column; gap: 10px; padding: 26px; background: #fff; border: 1px solid var(--red); }
+.bq-sum-title { color: var(--red); font-family: var(--serif); font-size: 32px; font-weight: 500; }
+.bq-row { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; }
+.bq-row b { font-weight: 500; white-space: nowrap; }
+.bq-total { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--border); color: var(--red); font-size: 20px; }
+.bq-prepay { padding: 12px 14px; background: #FFF6E5; color: #6B4A12; font-size: 15px; line-height: 1.45; }
+.bq-prepay span { font-size: 13px; }
+.bq-small { color: var(--muted); font-size: 13px; line-height: 1.45; }
+.bq-sum .btn { width: 100%; }
+
+.hs-pill.dep  { background: #FFF3D6; color: #8A5E00; }
+.hs-pill.dep.paid { background: #E3F4EC; color: #11694C; }
+.hs-pill.dep.over { background: #FDE8E6; color: #B0322B; }
+.hs-pill.bq   { background: var(--red); color: #fff; }
+.hs-banquet { margin-top: 6px; padding: 6px 10px; background: var(--sand); color: var(--text); font-size: 14px; }
+
+@media (max-width: 1000px) {
+  .bq { grid-template-columns: 1fr; }
+  .bq-sum { position: static; }
+}
+@media (max-width: 640px) {
+  .row3, .bq-options { grid-template-columns: 1fr; }
+}
+
+
+/* ============================================================================
    15. ПОДВАЛ
    ----------------------------------------------------------------------------
    Как у ONYX: сверху тёмно-синяя бегущая строка «Забронировать стол»,

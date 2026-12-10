@@ -118,6 +118,46 @@ function reviewLink2gis(venue) {
     'https://2gis.kz/' + (venue.citySlug || 'astana') + '/search/' + encodeURIComponent(venue.name);
 }
 
+/* Нужен ли депозит и сколько. Правила — в venues.js, блок deposit.
+   Возвращает сумму в тенге или 0. */
+function depositFor(venue, b) {
+  var d = venue.deposit;
+  if (!d || !b.date || !b.time) return 0;
+  var p = b.date.split('-');
+  var day = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getDay();
+  var table = b.tableId && venue.hall ? venue.hall.tables.filter(function (t) { return t.id === b.tableId; })[0] : null;
+  var need = (d.days || []).indexOf(day) !== -1 && b.time >= (d.fromTime || '00:00');
+  if (d.minGuests && b.guests >= d.minGuests) need = true;
+  if (table && (d.zones || []).indexOf(table.zone) !== -1) need = true;
+  return need ? (d.perGuest || 0) * b.guests : 0;
+}
+
+/* 25000 → '25 000 ₸' */
+function money(n) {
+  return String(Math.round(n || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₸';
+}
+
+/* Блок «как оплатить депозит» — для гостя после брони и на странице брони */
+function depositPayHtml(venue, b) {
+  var d = venue.deposit || {};
+  var due = b.depositDue ? new Date(b.depositDue) : null;
+  var dueText = due ? String(due.getHours()).padStart(2, '0') + ':' + String(due.getMinutes()).padStart(2, '0') : '';
+  if (b.depositStatus === 'paid') {
+    return '<div class="dep-box paid"><b>Депозит ' + money(b.deposit) + ' оплачен</b>' +
+           '<span>Он войдёт в ваш счёт. Ждём вас!</span></div>';
+  }
+  return '<div class="dep-box">' +
+      '<b>Депозит ' + money(b.deposit) + '</b>' +
+      '<span>Чтобы закрепить стол, оплатите депозит' + (dueText ? ' до ' + dueText : '') + '. ' +
+      'Это не доплата: сумма войдёт в ваш счёт. Отмена раньше чем за ' + (d.freeCancelHours || 24) +
+      ' ч — вернём полностью.</span>' +
+      (d.kaspiPayUrl
+        ? '<a class="btn btn-coral" href="' + esc(d.kaspiPayUrl) + '" target="_blank" rel="noopener">Оплатить в Kaspi</a>'
+        : '<span class="dep-how">Администратор выставит счёт в Kaspi на ваш номер — оплатите его в приложении Kaspi.kz' +
+          (d.kaspiPhone ? '. Или переведите на Kaspi ' + esc(d.kaspiPhone) + ' с комментарием «депозит ' + esc(b.name) + '»' : '') + '.</span>') +
+    '</div>';
+}
+
 /* Собирает ссылку на страницу этого же заведения: pageUrl('menu') → 'menu.html?id=circus' */
 function pageUrl(page, venueId) {
   return page + '.html?id=' + (venueId || getVenueId());
@@ -236,7 +276,9 @@ function renderHero(venue, page) {
     menu:  { eyebrow: venue.name,     title: 'Меню',              sub: venue.tagline,
              photo: venue.menuCover },
     owner: { eyebrow: venue.name,     title: 'Кабинет владельца', sub: 'Демонстрация отчёта на примерных цифрах',
-             photo: null }
+             photo: null },
+    banquet: { eyebrow: venue.name,   title: 'Банкеты и корпоративы', sub: 'Посчитайте праздник за минуту и закрепите дату',
+             photo: (venue.about && venue.about.heroPhoto) || venue.cover }
   }[page] || { eyebrow: venue.location, title: venue.name, sub: venue.tagline, photo: venue.cover };
 
   /* Ссылки под текстом. На странице зала — бронь и меню; в меню — переход
@@ -426,6 +468,7 @@ function renderLocalNav(venue, page) {
     : '<nav class="local-links" aria-label="Разделы заведения">' +
         '<a href="' + pageUrl('venue', id) + '">Обзор</a>' +
         '<a href="' + pageUrl('menu', id) + '"' + (page === 'menu' ? ' class="current"' : '') + '>Меню</a>' +
+        (venue.banquet ? '<a href="' + pageUrl('banquet', id) + '"' + (page === 'banquet' ? ' class="current"' : '') + '>Банкеты</a>' : '') +
       '</nav>';
 
   host.className = 'local-nav';
@@ -900,6 +943,7 @@ function createBookingModal(venue) {
           '<input type="text" id="bkNote" maxlength="200" placeholder="День рождения, детский стул, аллергия…">' +
         '</div>' +
 
+        '<div class="dep-note" id="bookingDeposit"></div>' +
         '<div class="form-error" id="bookingError"></div>' +
         '<button class="btn" id="bookingSubmit">Отправить заявку</button>' +
       '</div>' +
@@ -927,6 +971,25 @@ function createBookingModal(venue) {
   document.getElementById('bookingSubmit').addEventListener('click', function () {
     submitBooking(venue);
   });
+
+  /* Предупреждаем о депозите заранее, пока гость заполняет форму */
+  ['bkDate', 'bkTime', 'bkGuests'].forEach(function (id) {
+    document.getElementById(id).addEventListener('change', function () { updateDepositNote(venue); });
+  });
+}
+
+function updateDepositNote(venue) {
+  var amount = depositFor(venue, {
+    date: document.getElementById('bkDate').value,
+    time: document.getElementById('bkTime').value,
+    guests: Number(document.getElementById('bkGuests').value),
+    tableId: bookingTable ? bookingTable.id : null
+  });
+  var box = document.getElementById('bookingDeposit');
+  box.innerHTML = amount
+    ? 'На это время нужен депозит <b>' + money(amount) + '</b>. Он войдёт в счёт, оплатить можно через Kaspi после заявки.'
+    : '';
+  box.style.display = amount ? '' : 'none';
 }
 
 /* Открыть форму. table — объект стола из venues.js или null (бронь без выбора стола).
@@ -966,6 +1029,7 @@ function openBooking(table, preset) {
   document.getElementById('bookingForm').style.display = '';
   document.getElementById('bookingDone').style.display = 'none';
 
+  updateDepositNote(venue);
   document.getElementById('bookingOverlay').classList.add('open');
   document.body.classList.add('no-scroll');
 }
@@ -1011,6 +1075,12 @@ function submitBooking(venue) {
     event: bookingEvent ? bookingEvent.title : null,   // бронь под событие из афиши
     source: 'site'
   };
+  /* Депозит по правилам заведения: ждём оплату payWithinMin минут */
+  booking.deposit = depositFor(venue, booking);
+  if (booking.deposit) {
+    booking.depositStatus = 'required';
+    booking.depositDue = new Date(Date.now() + ((venue.deposit.payWithinMin || 60) * 60000)).toISOString();
+  }
 
   /* --- Отправка: в базу (или в демо-хранилище браузера), см. bookings-store.js --- */
   var submitBtn = document.getElementById('bookingSubmit');
@@ -1050,6 +1120,17 @@ function showBookingDone(venue, booking) {
     '<div><b>Имя:</b> ' + esc(name) + '</div>' +
     '<div><b>Телефон:</b> ' + esc(phone) + '</div>' +
     (note ? '<div><b>Пожелания:</b> ' + esc(note) + '</div>' : '');
+
+  /* Депозит: как оплатить + ссылка на страницу брони, где виден статус оплаты */
+  var dep = document.getElementById('bookingDepositPay');
+  if (!dep) {
+    document.getElementById('bookingSummary').insertAdjacentHTML('afterend', '<div id="bookingDepositPay"></div>');
+    dep = document.getElementById('bookingDepositPay');
+  }
+  dep.innerHTML = booking.deposit
+    ? depositPayHtml(venue, booking) +
+      '<a class="link-more" href="' + siteUrl('booking', { id: venue.id, b: booking.id }) + '">Ваша бронь и статус оплаты</a>'
+    : '';
 
   /* Файл для календаря (.ics): гость одним нажатием добавляет бронь
      в Google / Apple / Outlook и получает напоминание за 2 часа */
@@ -1772,7 +1853,7 @@ function initScrollReveal() {
 function initVenuePage(page) {
   var venue = getVenue();
 
-  var titles = { menu: ' — меню', owner: ' — кабинет владельца', hall: ' — карта зала' };
+  var titles = { menu: ' — меню', owner: ' — кабинет владельца', hall: ' — карта зала', banquet: ' — банкеты' };
   document.title = venue.name + (titles[page] || '');
 
   applyTheme(platform.theme);   // одна палитра на весь сайт
