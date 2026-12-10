@@ -144,3 +144,96 @@ drop trigger if exists bookings_notify on public.bookings;
 create trigger bookings_notify after insert on public.bookings
   for each row when (new.source = 'site')
   execute function private.notify_telegram();
+
+
+-- ============================================================================
+-- 6. НАПОМИНАНИЯ И ОТЗЫВЫ
+-- ----------------------------------------------------------------------------
+-- Хостес отправляет гостю напоминание в WhatsApp со ссылкой booking.html?b=<id>.
+-- По ссылке гость отвечает «Приду» или «Отменить». После визита — ссылка
+-- review.html?b=<id>: оценка 4–5 ведёт в 2ГИС, 1–3 уходит менеджеру.
+-- ============================================================================
+
+alter table public.bookings add column if not exists reminded_at     timestamptz;
+alter table public.bookings add column if not exists review_asked_at timestamptz;
+alter table public.bookings add column if not exists guest_reply     text
+  check (guest_reply is null or guest_reply in ('confirmed', 'cancelled'));
+alter table public.bookings add column if not exists guest_reply_at  timestamptz;
+
+create table if not exists public.feedback (
+  id          uuid primary key default gen_random_uuid(),
+  booking_id  uuid not null unique references public.bookings (id) on delete cascade,
+  venue_id    text not null,
+  score       int  not null check (score between 1 and 5),
+  text        text check (text is null or char_length(text) <= 1000),
+  created_at  timestamptz not null default now()
+);
+alter table public.feedback enable row level security;
+
+drop policy if exists "staff read feedback" on public.feedback;
+create policy "staff read feedback" on public.feedback
+  for select to authenticated
+  using (exists (select 1 from public.staff s where s.user_id = auth.uid() and s.venue_id = feedback.venue_id));
+
+-- Общая отправка в Telegram менеджеру заведения
+create or replace function private.tg_send(p_venue text, p_text text) returns void
+language plpgsql security definer set search_path = public, private as $$
+declare tg private.telegram%rowtype;
+begin
+  select * into tg from private.telegram where venue_id = p_venue;
+  if not found then return; end if;
+  perform net.http_post(
+    url     := 'https://api.telegram.org/bot' || tg.bot_token || '/sendMessage',
+    body    := jsonb_build_object('chat_id', tg.chat_id, 'text', p_text),
+    headers := '{"Content-Type": "application/json"}'::jsonb
+  );
+end $$;
+
+-- Бронь для гостя по ссылке: без телефона и пожеланий
+create or replace function public.guest_booking(p_id uuid)
+returns table (id uuid, venue_id text, table_id text, date date, "time" text,
+               guests int, name text, status text, guest_reply text)
+language sql stable security definer set search_path = public as $$
+  select b.id, b.venue_id, b.table_id, b.date, b.time, b.guests, b.name, b.status, b.guest_reply
+  from public.bookings b where b.id = p_id
+$$;
+
+-- Гость ответил на напоминание
+create or replace function public.guest_respond(p_id uuid, p_answer text) returns void
+language plpgsql security definer set search_path = public, private as $$
+declare b public.bookings%rowtype;
+begin
+  select * into b from public.bookings where id = p_id and status in ('new', 'confirmed');
+  if not found then return; end if;
+  if p_answer = 'cancel' then
+    update public.bookings set status = 'cancelled', guest_reply = 'cancelled', guest_reply_at = now() where id = p_id;
+    perform private.tg_send(b.venue_id, '❌ Гость отменил бронь' || E'\n' ||
+      to_char(b.date, 'DD.MM') || ' в ' || b.time || ' · ' || b.guests || ' гост.' ||
+      coalesce(' · стол ' || b.table_id, '') || E'\n' || b.name || ' · ' || coalesce(b.phone, '') ||
+      E'\n' || 'Стол снова свободен.');
+  else
+    update public.bookings set status = 'confirmed', guest_reply = 'confirmed', guest_reply_at = now() where id = p_id;
+  end if;
+end $$;
+
+-- Оценка после визита (одна на бронь, повторная заменяет прежнюю)
+create or replace function public.guest_feedback(p_booking uuid, p_score int, p_text text) returns void
+language plpgsql security definer set search_path = public, private as $$
+declare b public.bookings%rowtype;
+begin
+  select * into b from public.bookings where id = p_booking;
+  if not found or p_score not between 1 and 5 then return; end if;
+  insert into public.feedback (booking_id, venue_id, score, text)
+  values (p_booking, b.venue_id, p_score, left(p_text, 1000))
+  on conflict (booking_id) do update set score = excluded.score, text = excluded.text, created_at = now();
+  if p_score <= 3 then
+    perform private.tg_send(b.venue_id, '⚠️ Низкая оценка: ' || p_score || ' из 5' || E'\n' ||
+      b.name || ' · ' || coalesce(b.phone, '') || ' · были ' || to_char(b.date, 'DD.MM') || ' в ' || b.time ||
+      coalesce(' · стол ' || b.table_id, '') ||
+      coalesce(E'\n' || '«' || nullif(p_text, '') || '»', '') || E'\n' || 'Позвоните гостю, пока он не написал в 2ГИС.');
+  end if;
+end $$;
+
+grant execute on function public.guest_booking(uuid) to anon, authenticated;
+grant execute on function public.guest_respond(uuid, text) to anon, authenticated;
+grant execute on function public.guest_feedback(uuid, int, text) to anon, authenticated;

@@ -16,7 +16,8 @@
        --------------------------------------------------------------------------
        Планшет у входа. Слева — зал прямо сейчас: кто сидит, какой стол
        ждёт гостей, кто опаздывает. Справа — все брони дня с кнопками
-       «Подтвердить», «Пришли», «Не пришли», «Ушли».
+       «Подтвердить», «Пришли», «Не пришли», «Ушли», напоминание гостю
+       в WhatsApp и просьба оценить вечер после ухода.
        Брони с сайта появляются здесь сами. Брони по телефону и гостей
        без брони хостес добавляет кнопками сверху.
 
@@ -147,7 +148,7 @@
     };
     var SOURCE = { site: 'сайт', phone: 'звонок', whatsapp: 'WhatsApp', instagram: 'Instagram', walkin: 'без брони' };
 
-    var state = { date: todayISO(), filter: 'all', table: null, list: [], seen: null };
+    var state = { date: todayISO(), filter: 'all', table: null, list: [], seen: null, feedback: {} };
 
     function toMin(t) { var p = String(t).split(':'); return Number(p[0]) * 60 + Number(p[1]); }
     function nowMin() { var d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
@@ -169,28 +170,60 @@
       return Math.max(1, nowMin() - toMin(b.time));
     }
 
-    /* Ссылка в WhatsApp с готовым текстом подтверждения */
-    function waLink(b) {
-      var d = onlyDigits(b.phone);
-      if (d.length === 11 && d[0] === '8') d = '7' + d.slice(1);
-      if (d.length === 10) d = '7' + d;
-      var text = 'Здравствуйте, ' + b.name + '! Это ' + venue.name + '. ' +
-                 'Подтверждаем бронь на ' + prettyDate(b.date) + ' в ' + b.time + ', ' +
-                 b.guests + ' ' + guestWord(b.guests) + (b.tableId ? ', стол ' + b.tableId : '') + '. Ждём вас!';
-      return 'https://wa.me/' + d + '?text=' + encodeURIComponent(text);
+    /* Сообщения гостю в WhatsApp. Ссылки ведут на страницы гостя:
+       booking.html — «Приду» / «Отменить», review.html — оценка вечера. */
+    function dayText(date) {
+      if (date === todayISO()) return 'сегодня';
+      if (date === addDays(todayISO(), 1)) return 'завтра';
+      return prettyDate(date);
     }
+    function remindLink(b) {
+      var text = 'Здравствуйте, ' + b.name + '! Это ' + venue.name + '. ' +
+        'Ждём вас ' + dayText(b.date) + ' в ' + b.time + ', ' + b.guests + ' ' + guestWord(b.guests) +
+        (b.tableId ? ', стол ' + b.tableId : '') + '.\n' +
+        'Подтвердите или отмените бронь одним нажатием: ' + siteUrl('booking', { id: venue.id, b: b.id });
+      return waUrl(b.phone, text);
+    }
+    function reviewAskLink(b) {
+      var text = b.name + ', спасибо, что были у нас в ' + venue.name + '! ' +
+        'Оцените, пожалуйста, вечер, это 5 секунд: ' + siteUrl('review', { id: venue.id, b: b.id });
+      return waUrl(b.phone, text);
+    }
+    function timeOf(iso) { var d = new Date(iso); return hhmm(d.getHours() * 60 + d.getMinutes()); }
 
 
     /* ---------------- 1. Загрузка ---------------- */
     function load() {
-      return OrynStore.list(venue.id, state.date).then(function (list) {
-        /* Новые заявки с сайта, которых раньше не было, — звук и уведомление */
+      var list;
+      return OrynStore.list(venue.id, state.date).then(function (l) {
+        list = l;
+        return OrynStore.feedbackFor(venue.id, list.map(function (b) { return b.id; })).catch(function () { return []; });
+      }).then(function (fb) {
+        var feedback = {};
+        fb.forEach(function (f) { feedback[f.bookingId] = f; });
+
         if (state.seen) {
+          /* Новые заявки с сайта, которых раньше не было, — звук и уведомление */
           var fresh = list.filter(function (b) { return b.status === 'new' && !state.seen[b.id]; });
           if (fresh.length) notify(fresh);
+          /* Гость сам отменил бронь по ссылке из напоминания */
+          list.forEach(function (b) {
+            var before = state.seen[b.id];
+            if (before && before !== 'cancelled' && b.status === 'cancelled' && b.guestReply === 'cancelled') {
+              alarm('Гость отменил бронь: ' + b.name + ', ' + b.time + (b.tableId ? ', стол ' + b.tableId + ' свободен' : ''));
+            }
+          });
+          /* Низкая оценка после визита */
+          fb.forEach(function (f) {
+            if (f.score <= 3 && !(state.feedback && state.feedback[f.bookingId])) {
+              var b = list.filter(function (x) { return x.id === f.bookingId; })[0];
+              alarm('Низкая оценка ' + f.score + ' из 5' + (b ? ' от ' + b.name : '') + '. Позвоните гостю.');
+            }
+          });
         }
-        state.seen = state.seen || {};
-        list.forEach(function (b) { state.seen[b.id] = true; });
+        state.seen = {};
+        list.forEach(function (b) { state.seen[b.id] = b.status; });
+        state.feedback = feedback;
         state.list = list.sort(function (a, b) { return a.time < b.time ? -1 : a.time > b.time ? 1 : 0; });
         render();
       }).catch(function (e) {
@@ -201,8 +234,13 @@
 
     function notify(fresh) {
       var b = fresh[0];
-      toast('Новая заявка: ' + b.name + ', ' + b.time + ', ' + b.guests + ' ' + guestWord(b.guests) +
+      alarm('Новая заявка: ' + b.name + ', ' + b.time + ', ' + b.guests + ' ' + guestWord(b.guests) +
             (fresh.length > 1 ? ' (и ещё ' + (fresh.length - 1) + ')' : ''));
+    }
+
+    /* Уведомление со звуком */
+    function alarm(text) {
+      toast(text);
       try {   // короткий двойной сигнал
         var ctx = new (window.AudioContext || window.webkitAudioContext)();
         [0, 0.18].forEach(function (t) {
@@ -366,18 +404,37 @@
         var meta = [b.guests + ' ' + guestWord(b.guests), b.tableId ? 'стол ' + esc(b.tableId) : 'стол не выбран',
                     SOURCE[b.source] || esc(b.source || '')];
         if (b.event) meta.push('событие: ' + esc(b.event));
+        var fb = state.feedback[b.id];
+        var open = b.status === 'new' || b.status === 'confirmed';
+        var after = b.status === 'done';   // просим оценку, когда гости ушли
+        var extra = '';
+        if (b.guestReply === 'confirmed' && open) extra += ' <span class="hs-pill gok">гость подтвердил</span>';
+        if (b.guestReply === 'cancelled') extra += ' <span class="hs-pill bad">отменил сам</span>';
+        if (fb) extra += ' <span class="hs-pill star' + (fb.score <= 3 ? ' low' : '') + '">★ ' + fb.score + '</span>';
+        var wa = '';
+        if (b.phone && open) {
+          wa = ' · <a href="' + remindLink(b) + '" target="_blank" rel="noopener" data-mark="remindedAt" data-id="' + b.id + '">' +
+               (b.remindedAt ? 'Напомнить ещё раз' : 'Напомнить в WhatsApp') + '</a>' +
+               (b.remindedAt ? ' <span class="hs-sent">напомнили в ' + timeOf(b.remindedAt) + '</span>' : '');
+        } else if (b.phone && after && !fb) {
+          wa = ' · <a href="' + reviewAskLink(b) + '" target="_blank" rel="noopener" data-mark="reviewAskedAt" data-id="' + b.id + '">' +
+               (b.reviewAskedAt ? 'Попросить отзыв ещё раз' : 'Попросить отзыв') + '</a>' +
+               (b.reviewAskedAt ? ' <span class="hs-sent">отправили в ' + timeOf(b.reviewAskedAt) + '</span>' : '');
+        } else if (b.phone) {
+          wa = ' · <a href="' + waUrl(b.phone, 'Здравствуйте, ' + b.name + '! Это ' + venue.name + '.') + '" target="_blank" rel="noopener">WhatsApp</a>';
+        }
         return '<article class="hs-card st-' + st.cls + (late ? ' late' : '') + '" data-id="' + b.id + '">' +
           '<div class="hs-time">' + esc(b.time) + '</div>' +
           '<div class="hs-main">' +
             '<div class="hs-name">' + esc(b.name) +
               ' <span class="hs-pill ' + (late ? 'late' : st.cls) + '">' +
                 (late ? 'Опаздывают ' + lateMin(b) + ' мин' : b.status === 'seated' ? 'В зале ' + satMin(b) + ' мин' : st.text) +
-              '</span></div>' +
+              '</span>' + extra + '</div>' +
             '<div class="hs-meta">' + meta.join(' · ') + '</div>' +
             (b.note ? '<div class="hs-note">' + esc(b.note) + '</div>' : '') +
+            (fb && fb.text ? '<div class="hs-review">' + (fb.score <= 3 ? 'Жалоба гостя: ' : 'Отзыв: ') + esc(fb.text) + '</div>' : '') +
             '<div class="hs-contact">' +
-              (b.phone ? '<a href="tel:' + esc(onlyDigits(b.phone)) + '">' + esc(b.phone) + '</a>' +
-                         ' · <a href="' + waLink(b) + '" target="_blank" rel="noopener">Написать в WhatsApp</a>' : '') +
+              (b.phone ? '<a href="tel:' + esc(onlyDigits(b.phone)) + '">' + esc(b.phone) + '</a>' + wa : '') +
               '<label class="hs-move">Стол <select data-move="' + b.id + '">' + tableOptions(b) + '</select></label>' +
             '</div>' +
           '</div>' +
@@ -390,6 +447,15 @@
       host.querySelectorAll('[data-act]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           setStatus(btn.getAttribute('data-id'), btn.getAttribute('data-act'));
+        });
+      });
+      /* Нажали «Напомнить» / «Попросить отзыв» — WhatsApp откроется по ссылке,
+         а мы запомним, когда отправили */
+      host.querySelectorAll('[data-mark]').forEach(function (a) {
+        a.addEventListener('click', function () {
+          var patch = {};
+          patch[a.getAttribute('data-mark')] = new Date().toISOString();
+          setTimeout(function () { change(a.getAttribute('data-id'), patch); }, 50);
         });
       });
       host.querySelectorAll('[data-move]').forEach(function (sel) {

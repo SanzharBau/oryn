@@ -30,6 +30,7 @@ var OrynStore = (function () {
   var BASE = LIVE ? cfg.supabaseUrl.replace(/\/+$/, '') : '';
 
   var DEMO_KEY = 'oryn.bookings.v1';
+  var FEEDBACK_KEY = 'oryn.feedback.v1';
   var AUTH_KEY = 'oryn.auth.v1';
 
   /* Брони, которые занимают стол (остальные стол не держат) */
@@ -58,7 +59,9 @@ var OrynStore = (function () {
       date: r.date, time: String(r.time || '').slice(0, 5), guests: r.guests,
       name: r.name, phone: r.phone, note: r.note, event: r.event,
       source: r.source, status: r.status,
-      createdAt: r.created_at, seatedAt: r.seated_at, updatedAt: r.updated_at
+      createdAt: r.created_at, seatedAt: r.seated_at, updatedAt: r.updated_at,
+      remindedAt: r.reminded_at, reviewAskedAt: r.review_asked_at,
+      guestReply: r.guest_reply, guestReplyAt: r.guest_reply_at
     };
   }
 
@@ -214,6 +217,8 @@ var OrynStore = (function () {
     if ('guests'  in patch) row.guests = patch.guests;
     if ('note'    in patch) row.note = patch.note;
     if ('seatedAt' in patch) row.seated_at = patch.seatedAt;
+    if ('remindedAt' in patch) row.reminded_at = patch.remindedAt;
+    if ('reviewAskedAt' in patch) row.review_asked_at = patch.reviewAskedAt;
     return userFetch('/rest/v1/bookings?id=eq.' + id, {
       method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: row
     });
@@ -237,7 +242,7 @@ var OrynStore = (function () {
      LIVE: опрашиваем базу раз в 15 секунд — для планшета хостес достаточно. */
   function onChange(cb) {
     if (!LIVE) {
-      window.addEventListener('storage', function (e) { if (e.key === DEMO_KEY) cb(); });
+      window.addEventListener('storage', function (e) { if (e.key === DEMO_KEY || e.key === FEEDBACK_KEY) cb(); });
       return;
     }
     setInterval(function () { if (!document.hidden) cb(); }, 15000);
@@ -261,8 +266,14 @@ var OrynStore = (function () {
       ['Алия',    '+7 747 220 35 66', 2,  70, 'new', ''],
       ['Тимур',   '+7 701 118 90 03', 4, 110, 'confirmed', 'Аллергия на орехи'],
       ['Жанна',   '+7 708 431 52 28', 5, 160, 'new', 'День рождения'],
-      ['Арман',   '+7 776 007 61 45', 2, 200, 'confirmed', '']
+      ['Арман',   '+7 776 007 61 45', 2, 200, 'confirmed', ''],
+      ['Гульнара','+7 701 733 20 14', 2, -240, 'done', ''],
+      ['Руслан',  '+7 705 288 61 90', 4, -200, 'done', '']
     ];
+    /* Пример того, как выглядят напоминания и оценки */
+    var replies = { 'Ерлан': 'confirmed' }, reminded = { 'Ерлан': -90, 'Тимур': -30 };
+    var scores = { 'Гульнара': [5, ''], 'Руслан': [2, 'Горячее ждали 40 минут, официант не подходил'] };
+    var fb = feedbackDemoAll();
     var used = [];
     people.forEach(function (p, i) {
       /* Каждой брони свой стол, подходящий по числу мест */
@@ -273,16 +284,103 @@ var OrynStore = (function () {
         id: uuid(), venueId: venue.id, tableId: t ? t.id : null, date: date, time: time,
         guests: p[2], name: p[0], phone: p[1], note: p[5], source: i % 3 === 0 ? 'phone' : 'site',
         status: p[4], seatedAt: p[4] === 'seated' ? new Date(now.getTime() + p[3] * 60000).toISOString() : null,
-        createdAt: now.toISOString(), demo: true
+        createdAt: now.toISOString(), demo: true,
+        guestReply: replies[p[0]] || null,
+        remindedAt: reminded[p[0]] ? new Date(now.getTime() + reminded[p[0]] * 60000).toISOString() : null
       });
+      if (p[4] === 'done') all[all.length - 1].time = hhmm(nowMin + p[3]);
+      if (scores[p[0]]) fb.push({ id: uuid(), bookingId: all[all.length - 1].id, venueId: venue.id,
+        score: scores[p[0]][0], text: scores[p[0]][1], createdAt: now.toISOString(), demo: true });
     });
     demoSave(all);
+    localStorage.setItem(FEEDBACK_KEY, JSON.stringify(fb));
+  }
+
+  /* ------------------------------------------------------------------------
+     ГОСТЬ ПО ССЫЛКЕ (booking.html, review.html)
+     ------------------------------------------------------------------------
+     Гость не входит в систему. Ссылка содержит id брони — длинный случайный
+     uuid, угадать его нельзя. По нему гость видит только свою бронь
+     и может ответить «Приду» / «Отменить» и оставить оценку.
+     ------------------------------------------------------------------------ */
+  function rpc(name, args) {
+    return fetch(BASE + '/rest/v1/rpc/' + name, {
+      method: 'POST', headers: headers(false), body: JSON.stringify(args)
+    }).then(function (res) {
+      if (!res.ok) return res.text().then(function (t) { throw new Error(t || ('Ошибка ' + res.status)); });
+      return res.status === 204 ? null : res.json();
+    });
+  }
+
+  /* Бронь для гостя: без телефона и пожеланий */
+  function guestGet(id) {
+    if (!LIVE) {
+      var b = demoAll().filter(function (x) { return x.id === id; })[0];
+      return Promise.resolve(b ? {
+        id: b.id, venueId: b.venueId, tableId: b.tableId, date: b.date, time: b.time,
+        guests: b.guests, name: b.name, status: b.status, guestReply: b.guestReply
+      } : null);
+    }
+    return rpc('guest_booking', { p_id: id }).then(function (rows) {
+      var r = rows && rows[0];
+      return r ? fromRow(r) : null;
+    });
+  }
+
+  /* Ответ гостя на напоминание: 'confirm' или 'cancel' */
+  function guestRespond(id, answer) {
+    if (!LIVE) {
+      var all = demoAll();
+      all.forEach(function (b) {
+        if (b.id !== id || ['new', 'confirmed'].indexOf(b.status) === -1) return;
+        b.guestReply = answer === 'cancel' ? 'cancelled' : 'confirmed';
+        b.guestReplyAt = new Date().toISOString();
+        b.status = answer === 'cancel' ? 'cancelled' : 'confirmed';
+      });
+      demoSave(all);
+      return Promise.resolve();
+    }
+    return rpc('guest_respond', { p_id: id, p_answer: answer });
+  }
+
+  /* Оценка после визита */
+  function feedbackDemoAll() {
+    try { return JSON.parse(localStorage.getItem(FEEDBACK_KEY)) || []; } catch (e) { return []; }
+  }
+  function sendFeedback(f) {
+    var item = { id: uuid(), bookingId: f.bookingId, venueId: f.venueId, score: f.score,
+                 text: f.text || '', createdAt: new Date().toISOString() };
+    if (!LIVE) {
+      var all = feedbackDemoAll().filter(function (x) { return x.bookingId !== f.bookingId; });
+      all.push(item);
+      localStorage.setItem(FEEDBACK_KEY, JSON.stringify(all));
+      return Promise.resolve(item);
+    }
+    return rpc('guest_feedback', { p_booking: f.bookingId, p_score: f.score, p_text: f.text || null })
+      .then(function () { return item; });
+  }
+
+  /* Оценки за день — для хостес и кабинета */
+  function feedbackFor(venueId, bookingIds) {
+    if (!LIVE) {
+      return Promise.resolve(feedbackDemoAll().filter(function (x) {
+        return x.venueId === venueId && (!bookingIds || bookingIds.indexOf(x.bookingId) !== -1);
+      }));
+    }
+    var q = '/rest/v1/feedback?venue_id=eq.' + encodeURIComponent(venueId);
+    if (bookingIds) q += '&booking_id=in.(' + bookingIds.join(',') + ')';
+    return userFetch(q).then(function (rows) {
+      return rows.map(function (r) {
+        return { id: r.id, bookingId: r.booking_id, venueId: r.venue_id, score: r.score, text: r.text, createdAt: r.created_at };
+      });
+    });
   }
 
   return {
     live: LIVE, ACTIVE: ACTIVE,
     create: create, busy: busy, list: list, update: update,
     signIn: signIn, signOut: signOut, signedIn: signedIn, userEmail: userEmail,
-    onChange: onChange, seedDemo: seedDemo
+    onChange: onChange, seedDemo: seedDemo,
+    guestGet: guestGet, guestRespond: guestRespond, sendFeedback: sendFeedback, feedbackFor: feedbackFor
   };
 })();

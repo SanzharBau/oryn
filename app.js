@@ -93,6 +93,31 @@ function getVenue() {
   return venues[getVenueId()];
 }
 
+/* Полная ссылка на страницу сайта — для сообщений гостю в WhatsApp.
+   siteUrl('booking', { id: 'circus', b: '…' }) → 'https://…/oryn/booking.html?id=circus&b=…' */
+function siteUrl(page, params) {
+  var dir = window.location.href.split('?')[0].split('#')[0].replace(/[^/]*$/, '');
+  var q = Object.keys(params || {}).map(function (k) {
+    return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
+  }).join('&');
+  return dir + page + '.html' + (q ? '?' + q : '');
+}
+
+/* Ссылка wa.me на номер гостя с готовым текстом */
+function waUrl(phone, text) {
+  var d = onlyDigits(phone);
+  if (d.length === 11 && d[0] === '8') d = '7' + d.slice(1);
+  if (d.length === 10) d = '7' + d;
+  return 'https://wa.me/' + d + '?text=' + encodeURIComponent(text);
+}
+
+/* Куда вести довольного гостя оставить отзыв: ссылка из venues.js или поиск в 2ГИС */
+function reviewLink2gis(venue) {
+  var c = venue.contacts || {};
+  return c.review2gis || c.map2gis ||
+    'https://2gis.kz/' + (venue.citySlug || 'astana') + '/search/' + encodeURIComponent(venue.name);
+}
+
 /* Собирает ссылку на страницу этого же заведения: pageUrl('menu') → 'menu.html?id=circus' */
 function pageUrl(page, venueId) {
   return page + '.html?id=' + (venueId || getVenueId());
