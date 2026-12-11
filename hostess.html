@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
   <title>Экран хостес</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -46,6 +48,7 @@
     <div class="hs-dates" id="hsDates"></div>
     <div class="hs-kpis" id="hsKpis"></div>
     <div class="hs-actions">
+      <button class="btn btn-ghost" type="button" id="hsBrief">Сводка на смену</button>
       <a class="btn btn-ghost" id="hsGuestsLink" href="guests.html">База гостей</a>
       <button class="btn btn-ghost" type="button" id="hsWalkin">Гости без брони</button>
       <button class="btn btn-coral" type="button" id="hsAdd">+ Бронь по телефону</button>
@@ -115,6 +118,14 @@
         <div class="form-error" id="hsFormError"></div>
         <button class="btn" type="button" id="hsFormSave">Сохранить</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Сводка на смену: кого ждём сегодня и на что обратить внимание -->
+  <div class="overlay" id="briefOverlay">
+    <div class="modal brief">
+      <button class="close-btn" type="button" id="briefClose" aria-label="Закрыть">&times;</button>
+      <div class="modal-body" id="briefBody"></div>
     </div>
   </div>
 
@@ -471,6 +482,13 @@
         if (b.guestReply === 'cancelled') extra += ' <span class="hs-pill bad">отменил сам</span>';
         if (fb) extra += ' <span class="hs-pill star' + (fb.score <= 3 ? ' low' : '') + '">★ ' + fb.score + '</span>';
         if (b.kind === 'banquet') extra = ' <span class="hs-pill bq">Банкет</span>' + extra;
+        if (b.offer) extra += ' <span class="hs-pill offer">' + esc(b.offer) + '</span>';
+        if (b.source === 'site' && b.channel && b.channel !== 'direct') meta.push('пришёл из: ' + esc(channelName(b.channel)));
+        /* Сумму депозита считает браузер гостя. Сверяем её с правилами заведения:
+           если не сходится (ошибка или подделка) — подсвечиваем и даём исправить. */
+        var mustDep = depositMismatch(b);
+        if (mustDep !== null) extra += ' <button type="button" class="hs-pill fix" data-fixdep="' + b.id + '">депозит по правилам ' +
+          money(mustDep) + ', в заявке ' + money(b.deposit || 0) + ' — исправить</button>';
         var guestLine = guestBadge(b);
         var depOpen = b.deposit && (b.depositStatus === 'required' || b.depositStatus === 'invoiced') && b.status !== 'cancelled';
         if (b.deposit && b.depositStatus === 'paid') extra += ' <span class="hs-pill dep paid">депозит ' + money(b.deposit) + ' оплачен</span>';
@@ -520,6 +538,16 @@
           setStatus(btn.getAttribute('data-id'), btn.getAttribute('data-act'));
         });
       });
+      host.querySelectorAll('[data-fixdep]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var b = state.list.filter(function (x) { return x.id === btn.getAttribute('data-fixdep'); })[0];
+          var must = b ? depositMismatch(b) : null;
+          if (must === null) return;
+          var patch = { deposit: must, depositStatus: must ? 'required' : 'none' };
+          change(b.id, patch);
+          toast('Депозит исправлен: ' + money(must));
+        });
+      });
       /* Нажали «Напомнить» / «Попросить отзыв» — WhatsApp откроется по ссылке,
          а мы запомним, когда отправили */
       host.querySelectorAll('[data-mark]').forEach(function (a) {
@@ -532,6 +560,15 @@
       host.querySelectorAll('[data-move]').forEach(function (sel) {
         sel.addEventListener('change', function () { change(sel.getAttribute('data-move'), { tableId: sel.value || null }); });
       });
+    }
+
+    /* Новая заявка с сайта: какой депозит должен быть по правилам заведения.
+       null — всё сходится или проверять нечего. */
+    function depositMismatch(b) {
+      if (b.demo || b.kind === 'banquet' || b.source !== 'site' || b.status !== 'new') return null;
+      if (b.depositStatus !== 'none' && b.depositStatus !== 'required') return null;
+      var must = depositFor(venue, b);
+      return must === (b.deposit || 0) ? null : must;
     }
 
     function change(id, patch) {
@@ -652,14 +689,149 @@
     });
 
 
+    /* ---------------- 5б. Сводка на смену ----------------
+       Пятиминутка перед открытием: кого ждём, кто VIP, у кого день рождения
+       или аллергия, где большие компании, какой депозит не оплачен и кому
+       стоит позвонить, потому что раньше не приходил. */
+    function buildBrief() {
+      var day = state.list.filter(function (b) { return ['new', 'confirmed', 'seated'].indexOf(b.status) !== -1; });
+      var wl = state.list.filter(function (b) { return b.status === 'waitlist'; });
+      function g(b) { return state.guests[OrynStore.phoneKey(b.phone)] || null; }
+      function line(b, tail) {
+        return { text: b.time + ' · ' + b.name + ' · ' + b.guests + ' ' + guestWord(b.guests) + (b.tableId ? ' · стол ' + b.tableId : ''), tail: tail || '' };
+      }
+      function visits(b) {
+        var x = g(b);
+        return x ? x.bookings.filter(function (v) { return (v.status === 'done' || v.status === 'seated') && v.id !== b.id; }).length : 0;
+      }
+      function bdayIn(b) {
+        var x = g(b), d = (x && x.birthday) || b.birthday;
+        if (!d) return null;
+        var p = d.split('-'), y = Number(b.date.slice(0, 4));
+        var diff = Math.round((new Date(y, Number(p[1]) - 1, Number(p[2])) - new Date(y, Number(b.date.slice(5, 7)) - 1, Number(b.date.slice(8, 10)))) / 86400000);
+        return diff >= -3 && diff <= 7 ? diff : null;
+      }
+      var hours = {};
+      day.forEach(function (b) { var h = b.time.slice(0, 2); hours[h] = (hours[h] || 0) + b.guests; });
+      var peak = Object.keys(hours).sort(function (a, b) { return hours[b] - hours[a]; })[0];
+
+      var sec = [];
+      sec.push(['VIP и постоянные гости', day.filter(function (b) {
+        var x = g(b); return x && (x.tags.indexOf('VIP') !== -1 || visits(b) >= 3);
+      }).map(function (b) {
+        var x = g(b);
+        return line(b, (x.tags.indexOf('VIP') !== -1 ? 'VIP · ' : '') + (visits(b) + 1) + '-й визит' + (x.notes ? ' · ' + x.notes : ''));
+      })]);
+      sec.push(['Дни рождения и поводы', day.filter(function (b) {
+        return bdayIn(b) !== null || /рожд|годовщин|юбиле|предложени/i.test(b.note || '');
+      }).map(function (b) {
+        var n = bdayIn(b);
+        return line(b, (n === null ? '' : n === 0 ? 'день рождения сегодня' : n > 0 ? 'ДР через ' + n + ' дн.' : 'ДР был ' + (-n) + ' дн. назад') +
+          (b.note && !(n !== null && /^день рождения$/i.test(b.note.trim())) ? (n === null ? '' : ' · ') + b.note : '') + (venue.crm && venue.crm.birthdayGift && n !== null ? ' · подарок: ' + venue.crm.birthdayGift : ''));
+      })]);
+      sec.push(['Аллергии и пожелания', day.filter(function (b) {
+        var x = g(b);
+        return (x && x.tags.some(function (t) { return /аллерг|глютен|веган|халал/i.test(t); })) ||
+               (b.note && !/рожд|годовщин|юбиле/i.test(b.note));
+      }).map(function (b) {
+        var x = g(b), tags = x ? x.tags.filter(function (t) { return /аллерг|глютен|веган|халал/i.test(t); }) : [];
+        return line(b, tags.concat(b.note ? [b.note] : []).join(' · '));
+      })]);
+      sec.push(['Большие компании и банкеты', day.filter(function (b) { return b.guests >= 6 || b.kind === 'banquet'; }).map(function (b) {
+        return line(b, b.kind === 'banquet' && b.banquet ? 'банкет · ' + b.banquet.format + ' · ' + b.banquet.hall : '');
+      })]);
+      sec.push(['Депозит не оплачен', day.filter(function (b) {
+        return b.deposit && (b.depositStatus === 'required' || b.depositStatus === 'invoiced');
+      }).map(function (b) { return line(b, money(b.deposit) + (b.depositStatus === 'invoiced' ? ' · счёт выставлен' : ' · счёт ещё не выставлен')); })]);
+      sec.push(['Позвонить и подтвердить', day.filter(function (b) {
+        var x = g(b);
+        return b.status !== 'seated' && ((x && x.noShows > 0) || (b.status === 'new' && b.guestReply !== 'confirmed'));
+      }).map(function (b) {
+        var x = g(b);
+        return line(b, (x && x.noShows ? 'раньше не приходил ×' + x.noShows : 'заявка не подтверждена') + (b.phone ? ' · ' + b.phone : ''));
+      })]);
+      if (wl.length) sec.push(['Лист ожидания', wl.map(function (b) { return line(b, b.phone || ''); })]);
+      var offers = day.filter(function (b) { return b.offer; });
+      if (offers.length) sec.push(['Брони по акции', offers.map(function (b) { return line(b, b.offer); })]);
+
+      return {
+        title: 'Сводка на смену · ' + dayText(state.date) + (dayText(state.date) === prettyDate(state.date) ? '' : ', ' + prettyDate(state.date)),
+        nums: [['Броней', day.length], ['Гостей', day.reduce(function (s, b) { return s + b.guests; }, 0)],
+               ['Пик', peak ? peak + ':00 · ' + hours[peak] + ' чел.' : '—'],
+               ['Новых гостей', day.filter(function (b) { return visits(b) === 0; }).length],
+               ['Лист ожидания', wl.length]],
+        sections: sec
+      };
+    }
+
+    function briefText(br) {
+      return br.title + ' · ' + venue.name + '\n' +
+        br.nums.map(function (n) { return n[0] + ': ' + n[1]; }).join(' · ') + '\n' +
+        br.sections.filter(function (s) { return s[1].length; }).map(function (s) {
+          return '\n' + s[0].toUpperCase() + '\n' + s[1].map(function (l) { return '• ' + l.text + (l.tail ? ' — ' + l.tail : ''); }).join('\n');
+        }).join('\n');
+    }
+
+    function openBrief() {
+      var br = buildBrief();
+      document.getElementById('briefBody').innerHTML =
+        '<h2>' + esc(br.title) + '</h2><div class="modal-sub">' + esc(venue.name) + ' · что важно знать команде перед открытием</div>' +
+        '<div class="brief-nums">' + br.nums.map(function (n) {
+          return '<div class="hs-kpi"><span>' + n[0] + '</span><b>' + esc(n[1]) + '</b></div>';
+        }).join('') + '</div>' +
+        br.sections.map(function (s) {
+          return '<div class="brief-sec"><h3>' + s[0] + (s[1].length ? ' · ' + s[1].length : '') + '</h3>' +
+            (s[1].length ? '<ul>' + s[1].map(function (l) {
+              return '<li>' + esc(l.text) + (l.tail ? ' <small>— ' + esc(l.tail) + '</small>' : '') + '</li>';
+            }).join('') + '</ul>' : '<div class="brief-empty">нет</div>') + '</div>';
+        }).join('') +
+        '<div class="brief-btns"><button class="btn" type="button" id="briefCopy">Скопировать для чата команды</button>' +
+        '<button class="btn btn-ghost" type="button" id="briefPrint">Распечатать</button></div>';
+      document.getElementById('briefCopy').onclick = function () {
+        var text = briefText(br);
+        (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () {
+          toast('Сводка скопирована — вставьте её в рабочий чат');
+        }).catch(function () { window.prompt('Скопируйте текст сводки:', text); });
+      };
+      document.getElementById('briefPrint').onclick = function () {
+        document.body.classList.add('print-brief');
+        window.print();
+        document.body.classList.remove('print-brief');
+      };
+      document.getElementById('briefOverlay').classList.add('open');
+    }
+    document.getElementById('hsBrief').addEventListener('click', openBrief);
+    document.getElementById('briefClose').addEventListener('click', function () { document.getElementById('briefOverlay').classList.remove('open'); });
+    document.getElementById('briefOverlay').addEventListener('click', function (e) {
+      if (e.target === this) this.classList.remove('open');
+    });
+
+
     /* ---------------- 6. Вход и запуск ---------------- */
     function showLogin() { document.getElementById('hsLogin').classList.add('open'); }
+    /* После 5 неверных паролей подряд — пауза минуту. Основной лимит попыток
+       стоит на сервере (Supabase Auth), это подстраховка на самом планшете. */
+    var loginFails = 0, loginLockedUntil = 0;
     document.getElementById('hsLoginBtn').addEventListener('click', function () {
       var err = document.getElementById('hsLoginError');
       err.textContent = '';
+      if (Date.now() < loginLockedUntil) {
+        err.textContent = 'Слишком много попыток. Подождите ' + Math.ceil((loginLockedUntil - Date.now()) / 1000) + ' сек.';
+        return;
+      }
       OrynStore.signIn(document.getElementById('hsEmail').value.trim(), document.getElementById('hsPass').value)
-        .then(function () { document.getElementById('hsLogin').classList.remove('open'); start(); })
-        .catch(function (e) { err.textContent = e.message; });
+        .then(function () {
+          loginFails = 0;
+          document.getElementById('hsPass').value = '';
+          document.getElementById('hsLogin').classList.remove('open');
+          OrynStore.logAction(venue.id, 'staff.login');
+          start();
+        })
+        .catch(function (e) {
+          loginFails++;
+          if (loginFails >= 5) { loginFails = 0; loginLockedUntil = Date.now() + 60000; }
+          err.textContent = e.message;
+        });
     });
 
     function tick() {
@@ -682,8 +854,18 @@
       renderDates();
       load();
       OrynStore.onChange(load);
-      /* Раз в минуту: часы, «опаздывают», минуты за столом */
-      setInterval(function () { tick(); if (!document.hidden) render(); }, 60000);
+      /* Раз в минуту: часы, «опаздывают», минуты за столом.
+         Заодно: если сотрудник долго ничего не нажимал, сессия закрылась —
+         прячем список и просим пароль (config.js → idleHours). */
+      setInterval(function () {
+        tick();
+        if (!OrynStore.signedIn()) {
+          state.list = []; state.guests = {}; render();
+          showLogin();
+          return;
+        }
+        if (!document.hidden) render();
+      }, 60000);
     }
 
     tick();

@@ -190,7 +190,8 @@ begin
 end $$;
 
 -- Бронь для гостя по ссылке: без телефона и пожеланий
-create or replace function public.guest_booking(p_id uuid)
+drop function if exists public.guest_booking(uuid);   -- ниже у функции меняется набор полей
+create function public.guest_booking(p_id uuid)
 returns table (id uuid, venue_id text, table_id text, date date, "time" text,
                guests int, name text, status text, guest_reply text)
 language sql stable security definer set search_path = public as $$
@@ -400,3 +401,324 @@ begin
   perform private.tg_send(new.venue_id, msg);
   return new;
 end $$;
+
+
+-- ============================================================================
+-- 9. ЗАЩИТА: АНТИСПАМ, СОГЛАСИЕ ГОСТЯ, ЖУРНАЛ ДЕЙСТВИЙ, УДАЛЕНИЕ ДАННЫХ
+-- ----------------------------------------------------------------------------
+-- Что закрывает этот раздел (подробно и простыми словами — docs/security.md):
+--   9.1  новые поля: откуда пришёл гость, акция, согласие на обработку данных;
+--   9.2  гость с сайта не может подделать служебные поля и прислать «мусор»;
+--   9.3  антиспам: лимит заявок с одного телефона и на заведение, нельзя
+--        занять стол, который уже занят на это время;
+--   9.4  журнал действий: кто и когда менял бронь, депозит, карточку гостя;
+--   9.5  удаление данных гостя по его просьбе;
+--   9.6  срок хранения: обезличивание старых броней;
+--   9.7  минимальные права: гость с сайта умеет только добавить заявку.
+-- ============================================================================
+
+-- 9.1 НОВЫЕ ПОЛЯ ------------------------------------------------------------
+alter table public.bookings add column if not exists channel    text;         -- instagram, 2gis, qr, google…
+alter table public.bookings add column if not exists offer      text;         -- акция, по которой бронировали
+alter table public.bookings add column if not exists consent_at timestamptz;  -- когда гость согласился на обработку данных
+
+alter table public.bookings drop constraint if exists bookings_limits;
+alter table public.bookings add constraint bookings_limits check (
+      char_length(venue_id) <= 40
+  and (table_id is null or char_length(table_id) <= 12)
+  and (event    is null or char_length(event)    <= 120)
+  and (offer    is null or char_length(offer)    <= 120)
+  and (channel  is null or channel ~ '^[a-z0-9_-]{1,24}$')
+  and (banquet  is null or (jsonb_typeof(banquet) = 'object' and octet_length(banquet::text) <= 3000))
+) not valid;   -- старые строки не трогаем, новые проверяются
+
+create index if not exists bookings_venue_created on public.bookings (venue_id, created_at);
+
+
+-- 9.2 ЗАЯВКА С САЙТА: ТОЛЬКО ТО, ЧТО ГОСТЬ ВПРАВЕ ПРИСЛАТЬ -------------------
+-- Служебные поля (посадили, напомнили, ответ гостя, оплата) гость выставить
+-- не может. Телефон обязателен, согласие обязательно, дата — не дальше года.
+drop policy if exists "guest can create booking" on public.bookings;
+create policy "guest can create booking" on public.bookings
+  for insert to anon
+  with check (
+        status in ('new', 'waitlist') and source = 'site'
+    and date between current_date - 1 and current_date + 400
+    and deposit_status in ('none', 'required') and deposit_paid_at is null
+    and deposit <= 3000000
+    and seated_at is null and reminded_at is null and review_asked_at is null
+    and guest_reply is null and guest_reply_at is null
+    and consent_at is not null
+    and phone is not null
+    and char_length(regexp_replace(phone, '\D', '', 'g')) between 10 and 15
+    and (kind = 'banquet' or banquet is null)
+  );
+
+
+-- 9.3 АНТИСПАМ --------------------------------------------------------------
+-- Срабатывает только для гостя с сайта. Сотрудник (вошёл по почте и паролю)
+-- и вы сами в SQL Editor не ограничены.
+create or replace function private.booking_guard() returns trigger
+language plpgsql security definer set search_path = public, private as $$
+declare
+  k text;
+  n int;
+  m int;
+begin
+  if coalesce(auth.jwt()->>'role', '') <> 'anon' then return new; end if;
+
+  -- без согласия на обработку данных заявку не принимаем
+  if new.consent_at is null then
+    raise exception 'oryn_no_consent' using hint = 'Нужно согласие на обработку персональных данных';
+  end if;
+
+  -- время ставит сервер, а не браузер гостя
+  new.created_at := now();
+  new.updated_at := now();
+  new.consent_at := now();
+  new.name       := btrim(new.name);
+
+  k := right(regexp_replace(new.phone, '\D', '', 'g'), 10);
+
+  -- очередь по заведению: две заявки на один стол не проскочат одновременно
+  perform pg_advisory_xact_lock(hashtext('oryn:' || new.venue_id));
+
+  -- один телефон: не больше 3 заявок в заведение за сутки
+  select count(*) into n from public.bookings b
+   where b.venue_id = new.venue_id and b.source = 'site'
+     and b.created_at > now() - interval '24 hours'
+     and right(regexp_replace(coalesce(b.phone, ''), '\D', '', 'g'), 10) = k;
+  if n >= 3 then
+    raise exception 'oryn_limit_phone' using hint = 'Не больше 3 заявок с одного телефона за сутки';
+  end if;
+
+  -- всплеск: не больше 30 заявок с сайта в одно заведение за 10 минут
+  select count(*) into n from public.bookings b
+   where b.venue_id = new.venue_id and b.source = 'site'
+     and b.created_at > now() - interval '10 minutes';
+  if n >= 30 then
+    raise exception 'oryn_limit_venue' using hint = 'Слишком много заявок подряд, попробуйте через несколько минут';
+  end if;
+
+  -- стол уже занят на это время (визит ≈ 105 минут, как на карте зала)
+  if new.table_id is not null and new.status = 'new' then
+    m := split_part(new.time, ':', 1)::int * 60 + split_part(new.time, ':', 2)::int;
+    if exists (
+      select 1 from public.bookings b
+       where b.venue_id = new.venue_id and b.date = new.date and b.table_id = new.table_id
+         and b.status in ('new', 'confirmed', 'seated')
+         and abs(split_part(b.time, ':', 1)::int * 60 + split_part(b.time, ':', 2)::int - m) < 105
+    ) then
+      raise exception 'oryn_table_taken' using hint = 'Этот стол на это время уже занят';
+    end if;
+  end if;
+
+  return new;
+end $$;
+
+drop trigger if exists bookings_guard on public.bookings;
+create trigger bookings_guard before insert on public.bookings
+  for each row execute function private.booking_guard();
+
+-- Оценку можно оставить только по брони, по которой гости действительно были
+create or replace function public.guest_feedback(p_booking uuid, p_score int, p_text text) returns void
+language plpgsql security definer set search_path = public, private as $$
+declare b public.bookings%rowtype;
+begin
+  select * into b from public.bookings where id = p_booking and status in ('seated', 'done');
+  if not found or p_score not between 1 and 5 then return; end if;
+  insert into public.feedback (booking_id, venue_id, score, text)
+  values (p_booking, b.venue_id, p_score, left(p_text, 1000))
+  on conflict (booking_id) do update set score = excluded.score, text = excluded.text, created_at = now();
+  if p_score <= 3 then
+    perform private.tg_send(b.venue_id, '⚠️ Низкая оценка: ' || p_score || ' из 5' || E'\n' ||
+      b.name || ' · ' || coalesce(b.phone, '') || ' · были ' || to_char(b.date, 'DD.MM') || ' в ' || b.time ||
+      coalesce(' · стол ' || b.table_id, '') ||
+      coalesce(E'\n' || '«' || nullif(left(p_text, 1000), '') || '»', '') || E'\n' || 'Позвоните гостю, пока он не написал в 2ГИС.');
+  end if;
+end $$;
+
+
+-- 9.4 ЖУРНАЛ ДЕЙСТВИЙ -------------------------------------------------------
+-- Кто и когда: создал бронь, сменил статус или стол, отметил депозит,
+-- поменял карточку гостя, выгрузил базу, удалил данные. Имён и телефонов
+-- в журнале нет — только номер брони и что изменилось.
+-- Запись делает сама база; через сайт журнал нельзя ни дописать, ни стереть.
+create table if not exists public.audit_log (
+  id          bigint generated always as identity primary key,
+  at          timestamptz not null default now(),
+  venue_id    text not null,
+  actor       uuid,            -- сотрудник; пусто — гость с сайта или по ссылке
+  actor_email text,
+  action      text not null,   -- booking.create, booking.update, guest.save, guest.delete, guest.erase, guests.export…
+  booking_id  uuid,
+  details     jsonb
+);
+create index if not exists audit_venue_at on public.audit_log (venue_id, at desc);
+alter table public.audit_log enable row level security;
+
+-- Журнал читают только владелец и управляющий
+drop policy if exists "managers read audit" on public.audit_log;
+create policy "managers read audit" on public.audit_log
+  for select to authenticated
+  using (exists (select 1 from public.staff s
+                  where s.user_id = auth.uid() and s.venue_id = audit_log.venue_id
+                    and s.role in ('owner', 'manager')));
+
+create or replace function private.audit_booking() returns trigger
+language plpgsql security definer set search_path = public, private as $$
+declare
+  d   jsonb := '{}'::jsonb;
+  act text  := 'booking.update';
+begin
+  if current_setting('oryn.skip_audit', true) = '1' then return new; end if;
+  if tg_op = 'INSERT' then
+    act := 'booking.create';
+    d := jsonb_build_object('status', new.status, 'source', new.source, 'date', new.date,
+                            'time', new.time, 'table', new.table_id, 'guests', new.guests);
+  else
+    if new.status         is distinct from old.status         then d := d || jsonb_build_object('status',  jsonb_build_array(old.status, new.status)); end if;
+    if new.table_id       is distinct from old.table_id       then d := d || jsonb_build_object('table',   jsonb_build_array(old.table_id, new.table_id)); end if;
+    if new.deposit_status is distinct from old.deposit_status then d := d || jsonb_build_object('deposit', jsonb_build_array(old.deposit_status, new.deposit_status)); end if;
+    if new.deposit        is distinct from old.deposit        then d := d || jsonb_build_object('deposit_sum', jsonb_build_array(old.deposit, new.deposit)); end if;
+    if new.guests         is distinct from old.guests         then d := d || jsonb_build_object('guests',  jsonb_build_array(old.guests, new.guests)); end if;
+    if new.date is distinct from old.date or new.time is distinct from old.time
+                                                              then d := d || jsonb_build_object('when', jsonb_build_array(old.date || ' ' || old.time, new.date || ' ' || new.time)); end if;
+    if new.name is distinct from old.name or new.phone is distinct from old.phone
+                                                              then d := d || jsonb_build_object('contact_changed', true); end if;
+    if d = '{}'::jsonb then return new; end if;
+  end if;
+  insert into public.audit_log (venue_id, actor, actor_email, action, booking_id, details)
+  values (new.venue_id, auth.uid(), auth.jwt()->>'email', act, new.id, d);
+  return new;
+end $$;
+
+drop trigger if exists bookings_audit on public.bookings;
+create trigger bookings_audit after insert or update on public.bookings
+  for each row execute function private.audit_booking();
+
+create or replace function private.audit_guest() returns trigger
+language plpgsql security definer set search_path = public, private as $$
+declare g public.guests%rowtype;
+begin
+  if current_setting('oryn.skip_audit', true) = '1' then return coalesce(new, old); end if;
+  if tg_op = 'DELETE' then g := old; else g := new; end if;
+  insert into public.audit_log (venue_id, actor, actor_email, action, details)
+  values (g.venue_id, auth.uid(), auth.jwt()->>'email',
+          case when tg_op = 'DELETE' then 'guest.delete' else 'guest.save' end,
+          jsonb_build_object('phone_tail', right(g.phone_key, 4)));
+  return coalesce(new, old);
+end $$;
+
+drop trigger if exists guests_audit on public.guests;
+create trigger guests_audit after insert or update or delete on public.guests
+  for each row execute function private.audit_guest();
+
+-- Сотрудник отмечает в журнале действия, которые база сама не видит
+-- (например, выгрузку базы гостей в файл).
+create or replace function public.log_action(p_venue text, p_action text, p_details jsonb default null) returns void
+language plpgsql security definer set search_path = public, private as $$
+begin
+  if not exists (select 1 from public.staff s where s.user_id = auth.uid() and s.venue_id = p_venue) then
+    raise exception 'oryn_forbidden';
+  end if;
+  if p_action not in ('guests.export', 'report.export', 'staff.login', 'staff.logout') then
+    raise exception 'oryn_bad_action';
+  end if;
+  insert into public.audit_log (venue_id, actor, actor_email, action, details)
+  values (p_venue, auth.uid(), auth.jwt()->>'email', p_action,
+          case when p_details is not null and octet_length(p_details::text) <= 500 then p_details end);
+end $$;
+revoke execute on function public.log_action(text, text, jsonb) from public, anon;
+grant  execute on function public.log_action(text, text, jsonb) to authenticated;
+
+
+-- 9.5 УДАЛЕНИЕ ДАННЫХ ГОСТЯ -------------------------------------------------
+-- Гость попросил удалить его данные: имя, телефон, пожелания, день рождения
+-- и карточка стираются, будущие брони отменяются. Сами визиты остаются
+-- обезличенными, чтобы не ломать статистику. Только владелец и управляющий.
+create or replace function public.erase_guest(p_venue text, p_phone_key text) returns int
+language plpgsql security definer set search_path = public, private as $$
+declare n int;
+begin
+  if not exists (select 1 from public.staff s
+                  where s.user_id = auth.uid() and s.venue_id = p_venue and s.role in ('owner', 'manager')) then
+    raise exception 'oryn_forbidden' using hint = 'Удалять данные гостя может владелец или управляющий';
+  end if;
+  if p_phone_key !~ '^\d{10}$' then raise exception 'oryn_bad_phone'; end if;
+
+  perform set_config('oryn.skip_audit', '1', true);
+
+  update public.feedback f set text = null
+    from public.bookings b
+   where f.booking_id = b.id and b.venue_id = p_venue
+     and right(regexp_replace(coalesce(b.phone, ''), '\D', '', 'g'), 10) = p_phone_key;
+
+  update public.bookings b
+     set name = 'Данные удалены', phone = null, note = null, birthday = null, banquet = null,
+         status = case when b.status in ('new', 'confirmed', 'waitlist') then 'cancelled' else b.status end
+   where b.venue_id = p_venue
+     and right(regexp_replace(coalesce(b.phone, ''), '\D', '', 'g'), 10) = p_phone_key;
+  get diagnostics n = row_count;
+
+  delete from public.guests g where g.venue_id = p_venue and g.phone_key = p_phone_key;
+
+  perform set_config('oryn.skip_audit', '', true);
+  insert into public.audit_log (venue_id, actor, actor_email, action, details)
+  values (p_venue, auth.uid(), auth.jwt()->>'email', 'guest.erase',
+          jsonb_build_object('bookings', n, 'phone_tail', right(p_phone_key, 4)));
+  return n;
+end $$;
+revoke execute on function public.erase_guest(text, text) from public, anon;
+grant  execute on function public.erase_guest(text, text) to authenticated;
+
+
+-- 9.6 СРОК ХРАНЕНИЯ ---------------------------------------------------------
+-- Обезличивает брони старше p_months месяцев и убирает карточки гостей,
+-- у которых не осталось ни одной брони с телефоном. Сама не запускается.
+-- Включить раз в неделю (нужно расширение pg_cron: Database → Extensions):
+--   select cron.schedule('oryn-purge', '0 3 * * 0', $$select private.purge_old(24)$$);
+create or replace function private.purge_old(p_months int default 24) returns int
+language plpgsql security definer set search_path = public, private as $$
+declare n int;
+begin
+  if p_months < 6 then raise exception 'Срок хранения меньше 6 месяцев: проверьте число'; end if;
+  perform set_config('oryn.skip_audit', '1', true);
+
+  update public.bookings
+     set name = 'Данные удалены', phone = null, note = null, birthday = null, banquet = null
+   where date < current_date - make_interval(months => p_months) and phone is not null;
+  get diagnostics n = row_count;
+
+  delete from public.guests g
+   where g.updated_at < now() - make_interval(months => p_months)
+     and not exists (select 1 from public.bookings b
+                      where b.venue_id = g.venue_id
+                        and right(regexp_replace(coalesce(b.phone, ''), '\D', '', 'g'), 10) = g.phone_key);
+
+  perform set_config('oryn.skip_audit', '', true);
+  insert into public.audit_log (venue_id, action, details)
+  values ('*', 'retention.purge', jsonb_build_object('bookings', n, 'months', p_months));
+  return n;
+end $$;
+
+
+-- 9.7 МИНИМАЛЬНЫЕ ПРАВА -----------------------------------------------------
+-- Supabase по умолчанию выдаёт ролям сайта все права на таблицы, а доступ
+-- режут правила RLS выше. Здесь второй замок: лишние права убраны совсем.
+--   anon (гость с сайта)        — только добавить заявку;
+--   authenticated (сотрудник)   — читать и менять своё заведение (по RLS).
+revoke all on public.bookings, public.staff, public.feedback, public.guests, public.audit_log
+  from anon, authenticated;
+
+grant insert                 on public.bookings  to anon;
+grant select, insert, update on public.bookings  to authenticated;
+grant select                 on public.staff     to authenticated;
+grant select                 on public.feedback  to authenticated;
+grant select, insert, update, delete on public.guests to authenticated;
+grant select                 on public.audit_log to authenticated;
+
+-- Функции для гостя по ссылке остаются открытыми (они отдают только одну
+-- бронь по её длинному случайному номеру), служебные — закрыты.
+revoke execute on function public.touch_updated_at() from public, anon, authenticated;
+revoke execute on function public.booking_to_guest() from public, anon, authenticated;

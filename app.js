@@ -31,7 +31,8 @@ function esc(value) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 /* '#2C0A0D' → '44, 10, 13'. Нужно для полупрозрачных цветов в CSS. */
@@ -130,6 +131,51 @@ function depositFor(venue, b) {
   if (d.minGuests && b.guests >= d.minGuests) need = true;
   if (table && (d.zones || []).indexOf(table.zone) !== -1) need = true;
   return need ? (d.perGuest || 0) * b.guests : 0;
+}
+
+/* ----------------------------------------------------------------------------
+   ОТКУДА ПРИШЁЛ ГОСТЬ
+   ----------------------------------------------------------------------------
+   Ссылка из Instagram выглядит как venue.html?id=circus&src=instagram,
+   QR на столе — &src=qr-table. Метку запоминаем на сутки и кладём в бронь:
+   в отчёте владелец видит, какой канал приводит гостей.
+   Если метки нет — смотрим, с какого сайта перешли.
+   ---------------------------------------------------------------------------- */
+var CHANNELS = {
+  instagram: 'Instagram', '2gis': '2ГИС', google: 'Google', yandex: 'Яндекс', whatsapp: 'WhatsApp',
+  telegram: 'Telegram', tiktok: 'TikTok', qr: 'QR-код', 'qr-table': 'QR на столе', 'qr-door': 'QR на входе',
+  site: 'Сайт заведения', direct: 'Прямой заход'
+};
+function channelName(c) {
+  if (CHANNELS[c]) return CHANNELS[c];
+  return /^[a-z0-9_-]{1,24}$/.test(String(c || '')) ? c : CHANNELS.direct;   // незнакомую метку показываем как есть, мусор — нет
+}
+
+function visitChannel() {
+  function clean(c) { return String(c || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24); }
+  try {
+    var q = clean(new URLSearchParams(location.search).get('src'));
+    if (q) { localStorage.setItem('oryn.src', JSON.stringify({ c: q, at: Date.now() })); return q; }
+    var saved = JSON.parse(localStorage.getItem('oryn.src') || 'null');
+    if (saved && Date.now() - saved.at < 86400000) return clean(saved.c);
+    var ref = document.referrer ? new URL(document.referrer).hostname : '';
+    var byRef = /instagram\./.test(ref) ? 'instagram' : /2gis\./.test(ref) ? '2gis' : /google\./.test(ref) ? 'google'
+              : /yandex\.|ya\.ru/.test(ref) ? 'yandex' : /t\.me|telegram\./.test(ref) ? 'telegram'
+              : /tiktok\./.test(ref) ? 'tiktok' : '';
+    if (byRef) { localStorage.setItem('oryn.src', JSON.stringify({ c: byRef, at: Date.now() })); return byRef; }
+  } catch (e) {}
+  return 'direct';
+}
+var ORYN_CHANNEL = visitChannel();
+
+/* Акция заведения на эту дату и время (venues.js → offers) или null */
+function offerFor(venue, date, time) {
+  if (!venue || !venue.offers || !date || !time) return null;
+  var p = date.split('-');
+  var day = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getDay();
+  return venue.offers.filter(function (o) {
+    return (o.days || []).indexOf(day) !== -1 && time >= (o.from || '00:00') && time <= (o.to || '23:59');
+  })[0] || null;
 }
 
 /* 25000 → '25 000 ₸' */
@@ -964,6 +1010,12 @@ function createBookingModal(venue) {
           '<input type="date" id="bkBirthday">' +
         '</div>' +
         '<div class="dep-note" id="bookingDeposit"></div>' +
+        '<div class="offer-note" id="bookingOffer" style="display:none"></div>' +
+        /* Ловушка для ботов: человек это поле не видит и не заполняет */
+        '<div class="hp-field" aria-hidden="true"><label for="bkWebsite">Сайт</label>' +
+          '<input type="text" id="bkWebsite" name="website" tabindex="-1" autocomplete="off"></div>' +
+        '<label class="consent"><input type="checkbox" id="bkConsent"> <span>Согласен(на) на обработку персональных данных. ' +
+          '<a href="' + pageUrl('privacy', venue.id) + '" target="_blank" rel="noopener">Как мы их храним</a></span></label>' +
         '<div class="form-error" id="bookingError"></div>' +
         '<button class="btn" id="bookingSubmit">Отправить заявку</button>' +
       '</div>' +
@@ -991,11 +1043,63 @@ function createBookingModal(venue) {
   document.getElementById('bookingSubmit').addEventListener('click', function () {
     submitBooking(venue);
   });
+  /* Поставили галочку согласия — убираем напоминание о ней */
+  document.getElementById('bkConsent').addEventListener('change', function () {
+    if (this.checked) document.getElementById('bookingError').textContent = '';
+  });
 
   /* Предупреждаем о депозите заранее, пока гость заполняет форму */
   ['bkDate', 'bkTime', 'bkGuests'].forEach(function (id) {
-    document.getElementById(id).addEventListener('change', function () { updateDepositNote(venue); });
+    document.getElementById(id).addEventListener('change', function () { updateDepositNote(venue); updateOfferNote(venue); });
   });
+}
+
+/* Строка «к этой брони действует акция» */
+function updateOfferNote(venue) {
+  var box = document.getElementById('bookingOffer');
+  if (!box) return;
+  var o = bookingMode === 'waitlist' ? null
+        : offerFor(venue, document.getElementById('bkDate').value, document.getElementById('bkTime').value);
+  box.innerHTML = o ? '<b>' + esc(o.label) + '</b> ' + esc(o.note || '') : '';
+  box.style.display = o ? '' : 'none';
+}
+
+/* Защита формы от ботов и случайных повторов. Настоящие лимиты стоят
+   в базе (schema.sql, раздел 9) — здесь только первая линия. */
+var bookingOpenedAt = 0;
+function bookingSpamCheck() {
+  var hp = document.getElementById('bkWebsite');
+  if (hp && hp.value) return 'bot';                               // заполнено невидимое поле
+  if (Date.now() - bookingOpenedAt < 1500) return 'bot';          // форма отправлена быстрее, чем её можно прочитать
+  try {
+    var sent = (JSON.parse(localStorage.getItem('oryn.sent') || '[]')).filter(function (t) { return Date.now() - t < 3600000; });
+    if (sent.length >= 5) return 'many';                          // больше 5 заявок за час с одного устройства
+  } catch (e) {}
+  return '';
+}
+function bookingSpamMark() {
+  try {
+    var sent = (JSON.parse(localStorage.getItem('oryn.sent') || '[]')).filter(function (t) { return Date.now() - t < 3600000; });
+    sent.push(Date.now());
+    localStorage.setItem('oryn.sent', JSON.stringify(sent));
+  } catch (e) {}
+}
+
+/* Телефон заведения, если он вписан по-настоящему (а не шаблон «+7 (___) ___-__-__») */
+function venuePhone(venue) {
+  var tel = venue && venue.contacts && venue.contacts.phone;
+  return tel && onlyDigits(tel).length >= 10 ? tel : '';
+}
+
+/* Почему база не приняла заявку — человеческим языком */
+function bookingErrorText(err, venue) {
+  var tel = venuePhone(venue);
+  var call = tel ? ' Позвоните: ' + tel : '';
+  if (err && err.code === 'table_taken')  return 'Этот стол только что заняли на это время. Выберите другой стол или время.';
+  if (err && err.code === 'limit_phone')  return 'С этого номера уже есть несколько заявок на сегодня. Чтобы изменить бронь, свяжитесь с заведением.' + call;
+  if (err && err.code === 'limit_venue')  return 'Сейчас очень много заявок. Попробуйте через несколько минут.' + call;
+  if (err && err.code === 'no_consent')   return 'Отметьте согласие на обработку персональных данных';
+  return 'Не получилось отправить заявку. Проверьте интернет и попробуйте ещё раз' + (tel ? ' или позвоните: ' + tel : '');
 }
 
 function updateDepositNote(venue) {
@@ -1051,8 +1155,10 @@ function openBooking(table, preset) {
   document.getElementById('bookingError').textContent = '';
   document.getElementById('bookingForm').style.display = '';
   document.getElementById('bookingDone').style.display = 'none';
+  bookingOpenedAt = Date.now();
 
   updateDepositNote(venue);
+  updateOfferNote(venue);
   document.getElementById('bookingOverlay').classList.add('open');
   document.body.classList.add('no-scroll');
 }
@@ -1066,6 +1172,7 @@ function openWaitlist(preset) {
   document.getElementById('bookingSub').textContent = tr('wl.text');
   document.getElementById('bookingSubmit').textContent = tr('wl.btn');
   document.getElementById('bookingDeposit').style.display = 'none';
+  updateOfferNote(getVenue());
 }
 
 function closeBooking() {
@@ -1091,6 +1198,8 @@ function submitBooking(venue) {
   if (date < todayISO())              return showError('Эта дата уже прошла');
   if (name.length < 2)                return showError('Введите имя');
   if (onlyDigits(phone).length < 10)  return showError('Введите телефон полностью');
+  var consent = document.getElementById('bkConsent');
+  if (consent && !consent.checked)    return showError('Отметьте согласие на обработку персональных данных');
 
   /* Если бронируют на сегодня — время не должно быть в прошлом */
   if (date === todayISO()) {
@@ -1107,8 +1216,12 @@ function submitBooking(venue) {
     tableId: bookingTable ? bookingTable.id : null,
     date: date, time: time, guests: guests, name: name, phone: phone, note: note,
     event: bookingEvent ? bookingEvent.title : null,   // бронь под событие из афиши
-    source: 'site'
+    source: 'site',
+    channel: ORYN_CHANNEL,                    // откуда пришёл гость: instagram, 2gis, qr…
+    consentAt: new Date().toISOString()       // гость отметил согласие; точное время поставит база
   };
+  var offer = bookingMode === 'waitlist' ? null : offerFor(venue, date, time);
+  if (offer) booking.offer = offer.label;
   var bday = document.getElementById('bkBirthday');
   if (bday && bday.value) booking.birthday = bday.value;
   if (bookingMode === 'waitlist') booking.status = 'waitlist';
@@ -1120,8 +1233,14 @@ function submitBooking(venue) {
     booking.depositDue = new Date(Date.now() + ((venue.deposit.payWithinMin || 60) * 60000)).toISOString();
   }
 
+  /* --- Антиспам: бот «получает» обычный экран успеха, но заявка никуда не уходит --- */
+  var spam = bookingSpamCheck();
+  if (spam === 'many') return showError(bookingErrorText({ code: 'limit_venue' }, venue));
+  if (spam === 'bot') { booking.id = 'x'; showBookingDone(venue, booking, true); return false; }
+
   /* --- Отправка: в базу (или в демо-хранилище браузера), см. bookings-store.js --- */
   var submitBtn = document.getElementById('bookingSubmit');
+  var submitText = submitBtn.textContent;
   submitBtn.disabled = true;
   submitBtn.textContent = 'Отправляем…';
 
@@ -1133,19 +1252,19 @@ function submitBooking(venue) {
     booking.id = saved.id;
     booking.createdAt = saved.createdAt;
     bookings.push(booking);
+    bookingSpamMark();
     showBookingDone(venue, booking);
-  }).catch(function () {
-    var tel = venue.contacts && venue.contacts.phone;
-    showError('Не получилось отправить заявку. Проверьте интернет и попробуйте ещё раз' +
-              (tel ? ' или позвоните: ' + tel : ''));
+  }).catch(function (err) {
+    showError(bookingErrorText(err, venue));
+    if (err && err.code === 'table_taken' && typeof window.onBookingRejected === 'function') window.onBookingRejected(booking);
   }).then(function () {
     submitBtn.disabled = false;
-    submitBtn.textContent = 'Отправить заявку';
+    submitBtn.textContent = bookingMode === 'waitlist' ? tr('wl.btn') : submitText;
   });
 }
 
 /* Экран «Заявка принята» */
-function showBookingDone(venue, booking) {
+function showBookingDone(venue, booking, silent) {
   var date = booking.date, time = booking.time, guests = booking.guests;
   var name = booking.name, phone = booking.phone, note = booking.note;
 
@@ -1157,7 +1276,8 @@ function showBookingDone(venue, booking) {
     '<div><b>Гостей:</b> ' + guests + '</div>' +
     '<div><b>Имя:</b> ' + esc(name) + '</div>' +
     '<div><b>Телефон:</b> ' + esc(phone) + '</div>' +
-    (note ? '<div><b>Пожелания:</b> ' + esc(note) + '</div>' : '');
+    (note ? '<div><b>Пожелания:</b> ' + esc(note) + '</div>' : '') +
+    (booking.offer ? '<div><b>Акция:</b> ' + esc(booking.offer) + '</div>' : '');
 
   /* Депозит: как оплатить + ссылка на страницу брони, где виден статус оплаты */
   var dep = document.getElementById('bookingDepositPay');
@@ -1188,7 +1308,7 @@ function showBookingDone(venue, booking) {
   document.getElementById('bookingDone').style.display = '';
 
   /* Живая карта зала (если она есть на странице) сразу отмечает стол занятым */
-  if (typeof window.onBookingCreated === 'function') window.onBookingCreated(booking);
+  if (!silent && typeof window.onBookingCreated === 'function') window.onBookingCreated(booking);
 }
 
 

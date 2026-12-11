@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
   <title>Ваша бронь</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -54,7 +56,7 @@
     function show(b, justAnswered) {
       if (!b) {
         card.innerHTML = '<h1>Бронь не найдена</h1><p class="gx-muted">Возможно, ссылка неполная. ' +
-          'Позвоните нам' + (venue.contacts && venue.contacts.phone ? ': <a href="tel:' + onlyDigits(venue.contacts.phone) + '">' + esc(venue.contacts.phone) + '</a>' : '') + '.</p>';
+          'Позвоните нам' + (venuePhone(venue) ? ': <a href="tel:' + onlyDigits(venuePhone(venue)) + '">' + esc(venuePhone(venue)) + '</a>' : '') + '.</p>';
         return;
       }
       var past = b.date < todayISO();

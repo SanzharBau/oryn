@@ -608,12 +608,27 @@
                    : (slots.filter(function (t) { return t >= '19:00'; })[0] || slots[0]);
       }
       var host = document.getElementById('timeChips');
+      /* Акции на тихие часы: зелёный значок у времени и подпись под рядом */
+      var offersShown = {};
+      function nowTime() { var d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
       host.innerHTML = slots.map(function (t) {
         var n = availableCount(state.date, t);
-        return '<button type="button" class="fp-chip fp-time' + (t === state.time ? ' on' : '') + (n ? '' : ' none') + '" data-time="' + t + '">' +
+        var offer = n ? offerFor(venue, state.date, t === 'now' ? nowTime() : t) : null;
+        if (offer) offersShown[offer.id] = offer;
+        return '<button type="button" class="fp-chip fp-time' + (t === state.time ? ' on' : '') + (n ? '' : ' none') + '" data-time="' + t + '"' +
+                 (offer ? ' title="' + esc(offer.label) + '"' : '') + '>' +
                  (t === 'now' ? '<span class="fp-live"></span>Сейчас' : t) +
                  '<small>' + (n ? n + ' ' + plural(n, 'стол', 'стола', 'столов') : 'нет мест') + '</small>' +
+                 (offer ? '<span class="fp-offer">%</span>' : '') +
                '</button>';
+      }).join('');
+      var legend = document.getElementById('offerLegend');
+      if (!legend) {
+        host.insertAdjacentHTML('afterend', '<div class="fp-offer-legend" id="offerLegend"></div>');
+        legend = document.getElementById('offerLegend');
+      }
+      legend.innerHTML = Object.keys(offersShown).map(function (k) {
+        return '<span><i>%</i><b>' + esc(offersShown[k].label) + '</b> ' + esc(offersShown[k].note || '') + '</span>';
       }).join('');
       host.querySelectorAll('[data-time]').forEach(function (b) {
         b.addEventListener('click', function () { state.time = b.getAttribute('data-time'); update(); });
@@ -852,6 +867,8 @@
 
     /* Гость отправил заявку — стол сразу становится занятым на это время */
     window.onBookingCreated = function () { update(); };
+    /* База ответила «стол уже занят»: перечитываем занятость, чтобы карта показала правду */
+    window.onBookingRejected = function (b) { loadBusy(b.date, true); };
 
     update();
 

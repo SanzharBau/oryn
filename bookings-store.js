@@ -38,6 +38,10 @@ var OrynStore = (function () {
   var FEEDBACK_KEY = 'oryn.feedback.v1';
   var GUESTS_KEY = 'oryn.guests.v1';
   var AUTH_KEY = 'oryn.auth.v1';
+  var AUDIT_KEY = 'oryn.audit.v1';
+  var SEEN_KEY = 'oryn.auth.seen';
+  /* Через сколько часов без действий сотрудника просим войти заново */
+  var IDLE_HOURS = Number(cfg.idleHours) || 12;
 
   /* Брони, которые занимают стол (остальные стол не держат) */
   var ACTIVE = ['new', 'confirmed', 'seated'];
@@ -59,7 +63,29 @@ var OrynStore = (function () {
       source: b.source || 'site', status: b.status || 'new',
       kind: b.kind || 'table', deposit: b.deposit || 0,
       deposit_status: b.depositStatus || 'none', deposit_due: b.depositDue || null,
-      banquet: b.banquet || null, birthday: b.birthday || null
+      banquet: b.banquet || null, birthday: b.birthday || null,
+      channel: cleanChannel(b.channel), offer: b.offer ? String(b.offer).slice(0, 120) : null,
+      consent_at: b.consentAt || null
+    };
+  }
+
+  /* Источник брони: только латиница, цифры, - и _ (то же правило в базе) */
+  function cleanChannel(c) {
+    c = String(c || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
+    return c || null;
+  }
+
+  /* Детали банкета приходят из формы на сайте — значит, их мог прислать кто
+     угодно. Берём только известные поля и приводим к ожидаемому типу, чтобы
+     «кривая» заявка не сломала экран хостес. */
+  function cleanBanquet(x) {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
+    function str(v) { return v == null ? '' : String(v).slice(0, 120); }
+    function num(v) { v = Number(v); return isFinite(v) && v >= 0 ? Math.round(v) : 0; }
+    return {
+      format: str(x.format), company: str(x.company), hall: str(x.hall), packageName: str(x.packageName),
+      pricePerGuest: num(x.pricePerGuest), total: num(x.total), prepay: num(x.prepay),
+      extras: Array.isArray(x.extras) ? x.extras.slice(0, 12).map(str) : []
     };
   }
   function fromRow(r) {
@@ -72,8 +98,8 @@ var OrynStore = (function () {
       remindedAt: r.reminded_at, reviewAskedAt: r.review_asked_at,
       guestReply: r.guest_reply, guestReplyAt: r.guest_reply_at,
       kind: r.kind || 'table', deposit: r.deposit || 0, depositStatus: r.deposit_status || 'none',
-      depositDue: r.deposit_due, depositPaidAt: r.deposit_paid_at, banquet: r.banquet,
-      birthday: r.birthday
+      depositDue: r.deposit_due, depositPaidAt: r.deposit_paid_at, banquet: cleanBanquet(r.banquet),
+      birthday: r.birthday, channel: r.channel || null, offer: r.offer || null, consentAt: r.consent_at
     };
   }
 
@@ -82,7 +108,21 @@ var OrynStore = (function () {
      DEMO: localStorage
      ------------------------------------------------------------------------ */
   function demoAll() {
-    try { return JSON.parse(localStorage.getItem(DEMO_KEY)) || []; } catch (e) { return []; }
+    try {
+      var list = JSON.parse(localStorage.getItem(DEMO_KEY)) || [];
+      list.forEach(function (b) { if (b.banquet) b.banquet = cleanBanquet(b.banquet); });
+      return list;
+    } catch (e) { return []; }
+  }
+
+  /* Журнал действий в демо-режиме: последние 300 записей в этом браузере */
+  function demoAudit(venueId, action, bookingId, details) {
+    try {
+      var log = JSON.parse(localStorage.getItem(AUDIT_KEY)) || [];
+      log.unshift({ at: new Date().toISOString(), venueId: venueId, actorEmail: 'демо-сотрудник',
+                    action: action, bookingId: bookingId || null, details: details || null });
+      localStorage.setItem(AUDIT_KEY, JSON.stringify(log.slice(0, 300)));
+    } catch (e) {}
   }
   function demoSave(list) {
     localStorage.setItem(DEMO_KEY, JSON.stringify(list));
@@ -96,9 +136,26 @@ var OrynStore = (function () {
     try { return JSON.parse(localStorage.getItem(AUTH_KEY)); } catch (e) { return null; }
   }
   function setAuth(a) {
-    if (a) localStorage.setItem(AUTH_KEY, JSON.stringify(a));
-    else localStorage.removeItem(AUTH_KEY);
+    if (a) { localStorage.setItem(AUTH_KEY, JSON.stringify(a)); localStorage.setItem(SEEN_KEY, String(Date.now())); }
+    else { localStorage.removeItem(AUTH_KEY); localStorage.removeItem(SEEN_KEY); roleCache = {}; }
   }
+
+  /* Планшет забыли открытым: если сотрудник IDLE_HOURS часов ничего не нажимал,
+     сессия закрывается и экран снова просит пароль. */
+  function idleExpired() {
+    var seen = Number(localStorage.getItem(SEEN_KEY)) || 0;
+    return !!seen && Date.now() - seen > IDLE_HOURS * 3600000;
+  }
+  var lastTouch = 0;
+  function touch() {
+    if (!LIVE || Date.now() - lastTouch < 60000 || !localStorage.getItem(AUTH_KEY)) return;
+    lastTouch = Date.now();
+    localStorage.setItem(SEEN_KEY, String(lastTouch));
+  }
+  if (LIVE && typeof document !== 'undefined') {
+    ['pointerdown', 'keydown'].forEach(function (ev) { document.addEventListener(ev, touch, true); });
+  }
+  var roleCache = {};
 
   function headers(useUser, extra) {
     var a = useUser ? auth() : null;
@@ -136,6 +193,7 @@ var OrynStore = (function () {
   function userFetch(path, opts) {
     var a = auth();
     var ready = (a && a.expires_at - Date.now() < 60000) ? refresh() : Promise.resolve();
+    if (a && idleExpired()) { signOut(); return Promise.reject(new Error('Нужно войти')); }
     return ready.then(function () {
       opts = opts || {};
       return fetch(BASE + path, {
@@ -164,6 +222,9 @@ var OrynStore = (function () {
       var list = demoAll();
       list.push(booking);
       demoSave(list);
+      demoAudit(booking.venueId, 'booking.create', booking.id,
+        { status: booking.status, source: booking.source, date: booking.date, time: booking.time,
+          table: booking.tableId || null, guests: booking.guests, actor: booking.source === 'site' ? 'guest' : 'staff' });
       if (booking.birthday && booking.phone) {   // день рождения из формы — в карточку гостя
         var prof = profilesDemo(), key = booking.venueId + ':' + phoneKey(booking.phone);
         prof[key] = Object.assign({ name: booking.name }, prof[key], { birthday: booking.birthday });
@@ -180,9 +241,18 @@ var OrynStore = (function () {
           method: 'POST', headers: headers(false, { Prefer: 'return=minimal' }),
           body: JSON.stringify(toRow(booking))
         }).then(function (res) {
-          if (!res.ok) return res.text().then(function (t) { throw new Error(t || ('Ошибка ' + res.status)); });
+          if (!res.ok) return res.text().then(function (t) { throw guardError(t, res.status); });
         });
     return send.then(function () { return booking; });
+  }
+
+  /* База отказала в заявке — превращаем ответ в понятный код причины:
+     limit_phone, limit_venue, table_taken, no_consent (см. schema.sql, раздел 9) */
+  function guardError(text, status) {
+    var m = /oryn_(limit_phone|limit_venue|table_taken|no_consent)/.exec(String(text || ''));
+    var err = new Error(text || ('Ошибка ' + status));
+    if (m) err.code = m[1];
+    return err;
   }
 
   /* Какие столы заняты в эту дату — для карты гостя.
@@ -224,7 +294,16 @@ var OrynStore = (function () {
     if (patch.status === 'seated' && !patch.seatedAt) patch.seatedAt = new Date().toISOString();
     if (!LIVE) {
       var all = demoAll();
-      all.forEach(function (b) { if (b.id === id) Object.assign(b, patch); });
+      all.forEach(function (b) {
+        if (b.id !== id) return;
+        var d = {};
+        if ('status' in patch && patch.status !== b.status) d.status = [b.status, patch.status];
+        if ('tableId' in patch && patch.tableId !== b.tableId) d.table = [b.tableId || null, patch.tableId || null];
+        if ('depositStatus' in patch && patch.depositStatus !== b.depositStatus) d.deposit = [b.depositStatus || 'none', patch.depositStatus];
+        if ('deposit' in patch && patch.deposit !== b.deposit) d.deposit_sum = [b.deposit || 0, patch.deposit];
+        if (Object.keys(d).length) demoAudit(b.venueId, 'booking.update', b.id, d);
+        Object.assign(b, patch);
+      });
       demoSave(all);
       return Promise.resolve();
     }
@@ -254,8 +333,22 @@ var OrynStore = (function () {
       return res.json();
     }).then(saveToken);
   }
-  function signOut() { setAuth(null); }
-  function signedIn() { return !LIVE || !!auth(); }
+  /* Выход: сначала просим сервер отозвать сессию (чтобы украденный токен
+     обновления перестал работать), потом забываем её в браузере. */
+  function signOut() {
+    var a = auth();
+    if (LIVE && a && a.access_token) {
+      try {
+        fetch(BASE + '/auth/v1/logout', { method: 'POST', headers: headers(true) }).catch(function () {});
+      } catch (e) {}
+    }
+    setAuth(null);
+  }
+  function signedIn() {
+    if (!LIVE) return true;
+    if (auth() && idleExpired()) signOut();
+    return !!auth();
+  }
   function userEmail() { var a = auth(); return a && a.email; }
 
   /* Подписка на изменения. DEMO: другая вкладка поменяла localStorage.
@@ -303,6 +396,7 @@ var OrynStore = (function () {
       all.push({
         id: uuid(), venueId: venue.id, tableId: t ? t.id : null, date: date, time: time,
         guests: p[2], name: p[0], phone: p[1], note: p[5], source: i % 3 === 0 ? 'phone' : 'site',
+        channel: i % 3 === 0 ? null : ['instagram', '2gis', 'qr-table', 'direct'][i % 4],
         status: p[4], seatedAt: p[4] === 'seated' ? new Date(now.getTime() + p[3] * 60000).toISOString() : null,
         createdAt: now.toISOString(), demo: true,
         guestReply: replies[p[0]] || null,
@@ -374,6 +468,8 @@ var OrynStore = (function () {
         if (b.status === 'waitlist' && answer !== 'cancel') return;
         b.guestReply = answer === 'cancel' ? 'cancelled' : 'confirmed';
         b.guestReplyAt = new Date().toISOString();
+        demoAudit(b.venueId, 'booking.update', b.id,
+          { status: [b.status, answer === 'cancel' ? 'cancelled' : 'confirmed'], actor: 'guest' });
         b.status = answer === 'cancel' ? 'cancelled' : 'confirmed';
       });
       demoSave(all);
@@ -501,6 +597,7 @@ var OrynStore = (function () {
       var prof = profilesDemo();
       prof[venueId + ':' + k] = data;
       localStorage.setItem(GUESTS_KEY, JSON.stringify(prof));
+      demoAudit(venueId, 'guest.save', null, { phone_tail: k.slice(-4) });
       return Promise.resolve();
     }
     return userFetch('/rest/v1/guests?on_conflict=venue_id,phone_key', {
@@ -535,6 +632,7 @@ var OrynStore = (function () {
         var t = tables[(i * 3 + v) % tables.length];
         all.push({ id: uuid(), venueId: venue.id, tableId: t.id, date: daysAgo(4 + v * 7 + i), time: ['13:00', '19:00', '20:00', '19:30'][v % 4],
           guests: p[4], name: p[0], phone: p[1], note: '', source: v % 2 ? 'phone' : 'site',
+          channel: v % 2 ? null : ['instagram', '2gis', 'direct', 'qr-table', 'google'][(i + v) % 5],
           status: v < p[3] ? 'no_show' : 'done', createdAt: new Date().toISOString(), demo: true });
         if (v === p[3] && i !== 4) fb.push({ id: uuid(), bookingId: all[all.length - 1].id, venueId: venue.id,
           score: i === 1 ? 4 : 5, text: '', createdAt: new Date().toISOString(), demo: true });
@@ -542,6 +640,35 @@ var OrynStore = (function () {
       prof[venue.id + ':' + phoneKey(p[1])] = { name: p[0], phone: p[1], tags: p[5],
         birthday: p[6] === null ? null : md(p[6]), notes: p[7] };
     });
+    /* Разовые гости за два месяца — чтобы в отчёте были видны каналы,
+       загрузка по дням и часам, неявки и лист ожидания. Имена выдуманные. */
+    var names = ['Алишер', 'Динара', 'Нурлан', 'Сауле', 'Бекзат', 'Камила', 'Олжас', 'Зарина', 'Мирас', 'Айжан',
+                 'Тимофей', 'Лаура', 'Санжар', 'Меруерт', 'Диас', 'Томирис', 'Ильяс', 'Аружан', 'Марат', 'Венера'];
+    var chans = ['instagram', 'instagram', 'instagram', '2gis', '2gis', 'google', 'qr-table', 'direct', 'whatsapp', 'qr-door'];
+    var eve = ['19:00', '19:30', '20:00', '20:00', '20:30', '21:00', '18:30', '13:00', '14:00', '21:30'];
+    for (var n = 0; n < 46; n++) {
+      var ago = 2 + (n * 13) % 58, when = new Date();
+      when.setDate(when.getDate() - ago);
+      var wd = when.getDay(), busyDay = wd === 5 || wd === 6;
+      if (!busyDay && n % 3 === 0) { when.setDate(when.getDate() + ((5 - wd + 7) % 7) - 7); }   // часть переносим на пятницу
+      var site = n % 4 !== 0, ch = chans[n % chans.length];
+      var st = (n % 11 === 3 || (ch === 'instagram' && n % 7 === 2)) ? 'no_show' : n % 13 === 5 ? 'cancelled' : 'done';
+      all.push({ id: uuid(), venueId: venue.id, tableId: tables[(n * 5) % tables.length].id, date: iso(when), time: eve[(n * 3) % eve.length],
+        guests: 2 + (n * 7) % 5, name: names[n % names.length], phone: '+7 70' + (5 + n % 4) + ' 2' + String(10 + (n % names.length)) + ' ' + String(30 + n % names.length) + ' ' + String(10 + (n * 3) % 80),
+        note: '', source: site ? 'site' : 'phone', channel: site ? ch : null, status: st,
+        offer: site && n % 9 === 1 ? '−15% на кухню' : null,
+        deposit: st === 'done' && n % 6 === 0 ? 15000 : 0, depositStatus: st === 'done' && n % 6 === 0 ? 'paid' : 'none',
+        createdAt: new Date().toISOString(), demo: true });
+    }
+    /* Пятница и суббота в 20:00 — мест не хватило, гости вставали в лист ожидания */
+    [3, 4, 10, 11, 17].forEach(function (back, j) {
+      var d = new Date(); d.setDate(d.getDate() - back);
+      while (d.getDay() !== 5 && d.getDay() !== 6) d.setDate(d.getDate() - 1);
+      all.push({ id: uuid(), venueId: venue.id, tableId: null, date: iso(d), time: j % 2 ? '20:30' : '20:00', guests: 2 + j % 3,
+        name: names[(j * 3 + 1) % names.length], phone: '+7 707 9' + (10 + j) + ' 44 0' + j, note: '', source: 'site',
+        channel: 'instagram', status: 'waitlist', createdAt: new Date().toISOString(), demo: true });
+    });
+
     /* Лист ожидания на сегодня */
     all.push({ id: uuid(), venueId: venue.id, tableId: null, date: iso(new Date()), time: '21:30', guests: 4,
       name: 'Самат', phone: '+7 747 310 22 41', note: 'Можно и в 22:00', source: 'site', status: 'waitlist',
@@ -552,7 +679,91 @@ var OrynStore = (function () {
     localStorage.setItem('oryn.history.v1', '1');
   }
 
+  /* ------------------------------------------------------------------------
+     ЗАЩИТА ДАННЫХ: роль сотрудника, журнал действий, удаление гостя
+     ------------------------------------------------------------------------ */
+
+  /* Роль вошедшего сотрудника в заведении: owner / manager / hostess.
+     В демо-режиме — owner, чтобы на показе были видны все кнопки. */
+  function myRole(venueId) {
+    if (!LIVE) return Promise.resolve('owner');
+    if (roleCache[venueId]) return Promise.resolve(roleCache[venueId]);
+    return userFetch('/rest/v1/staff?venue_id=eq.' + encodeURIComponent(venueId) + '&select=role')
+      .then(function (rows) {
+        roleCache[venueId] = (rows[0] && rows[0].role) || 'hostess';
+        return roleCache[venueId];
+      });
+  }
+
+  /* Вызов функции базы от имени сотрудника */
+  function userRpc(name, args) {
+    return userFetch('/rest/v1/rpc/' + name, { method: 'POST', body: args });
+  }
+
+  /* Отметить в журнале действие, которое база сама не видит (выгрузка в файл) */
+  function logAction(venueId, action, details) {
+    if (!LIVE) { demoAudit(venueId, action, null, details); return Promise.resolve(); }
+    return userRpc('log_action', { p_venue: venueId, p_action: action, p_details: details || null })
+      .catch(function () {});
+  }
+
+  /* Журнал действий — последние 200 записей. Видят владелец и управляющий. */
+  function auditList(venueId) {
+    if (!LIVE) {
+      var log = [];
+      try { log = JSON.parse(localStorage.getItem(AUDIT_KEY)) || []; } catch (e) {}
+      return Promise.resolve(log.filter(function (x) { return x.venueId === venueId; }).slice(0, 200));
+    }
+    return userFetch('/rest/v1/audit_log?venue_id=eq.' + encodeURIComponent(venueId) + '&order=at.desc&limit=200')
+      .then(function (rows) {
+        return rows.map(function (r) {
+          return { at: r.at, venueId: r.venue_id, actorEmail: r.actor_email, action: r.action,
+                   bookingId: r.booking_id, details: r.details };
+        });
+      });
+  }
+
+  /* Гость попросил удалить его данные. Имя, телефон, пожелания, день рождения
+     и карточка стираются, будущие брони отменяются; прошлые визиты остаются
+     обезличенными. Возвращает число затронутых броней. */
+  function eraseGuest(venueId, key) {
+    key = phoneKey(key);
+    if (!LIVE) {
+      var all = demoAll(), n = 0, ids = {};
+      all.forEach(function (b) {
+        if (b.venueId !== venueId || phoneKey(b.phone) !== key) return;
+        n++; ids[b.id] = true;
+        b.name = 'Данные удалены'; b.phone = null; b.note = ''; b.birthday = null; b.banquet = null;
+        if (['new', 'confirmed', 'waitlist'].indexOf(b.status) !== -1) b.status = 'cancelled';
+      });
+      demoSave(all);
+      var fb = feedbackDemoAll();
+      fb.forEach(function (f) { if (ids[f.bookingId]) f.text = ''; });
+      localStorage.setItem(FEEDBACK_KEY, JSON.stringify(fb));
+      var prof = profilesDemo();
+      delete prof[venueId + ':' + key];
+      localStorage.setItem(GUESTS_KEY, JSON.stringify(prof));
+      demoAudit(venueId, 'guest.erase', null, { bookings: n, phone_tail: key.slice(-4) });
+      return Promise.resolve(n);
+    }
+    return userRpc('erase_guest', { p_venue: venueId, p_phone_key: key });
+  }
+
+  /* Брони за период — для отчёта */
+  function listRange(venueId, from, to) {
+    if (!LIVE) {
+      return Promise.resolve(demoAll().filter(function (b) {
+        return b.venueId === venueId && b.date >= from && b.date <= to;
+      }));
+    }
+    return userFetch('/rest/v1/bookings?venue_id=eq.' + encodeURIComponent(venueId) +
+                     '&date=gte.' + from + '&date=lte.' + to + '&order=date.asc&limit=5000')
+      .then(function (rows) { return rows.map(fromRow); });
+  }
+
   return {
+    myRole: myRole, logAction: logAction, auditList: auditList, eraseGuest: eraseGuest, listRange: listRange,
+    cleanChannel: cleanChannel, idleHours: IDLE_HOURS,
     live: LIVE, ACTIVE: ACTIVE,
     create: create, busy: busy, list: list, update: update,
     signIn: signIn, signOut: signOut, signedIn: signedIn, userEmail: userEmail,
