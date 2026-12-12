@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Куда пойдём компанией — Orын</title>
+  <meta property="og:title" content="Куда пойдём? Отметь, что хочешь — Orын подберёт место для всех">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Jost:wght@300;400;500&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- ==========================================================================
+       «КУДА ПОЙДЁМ?» — групповой выбор заведения.
+       Логика и подбор — в group.js. Состояние встречи живёт в ссылке:
+         group.html          — создать встречу
+         group.html#g=...    — встреча: голосовать, смотреть подбор
+       ========================================================================== -->
+
+  <header id="topbar"></header>
+
+  <section class="hero-full no-media ev-hero">
+    <div class="hero-content">
+      <div class="eyebrow">Компанией · Астана</div>
+      <h1 class="hero-title" id="gpHeroTitle"></h1>
+      <p class="hero-sub">Одна ссылка в общий чат. Каждый отмечает кухню, атмосферу и бюджет,
+        а Orын находит место, где будет хорошо всем, и бронирует стол сразу на всю компанию.</p>
+    </div>
+  </section>
+
+  <div class="page gp-page">
+
+    <!-- 1. Создать встречу (когда в ссылке ещё нет #g=) -->
+    <section class="gp-box" id="gpCreate" hidden>
+      <div class="gp-how">
+        <div><b>1</b>Создайте встречу и отметьте, что хотите сами</div>
+        <div><b>2</b>Киньте ссылку в чат — друзья отметятся за минуту</div>
+        <div><b>3</b>Получите место, которое подходит всем, и стол на всех</div>
+      </div>
+      <form class="gp-form" novalidate>
+        <label class="gp-field"><span>Повод</span>
+          <input id="gcTitle" maxlength="40" placeholder="Пятница с друзьями"></label>
+        <div class="gp-row">
+          <label class="gp-field"><span>Когда</span><input type="date" id="gcDate"></label>
+          <label class="gp-field"><span>Во сколько</span>
+            <select id="gcTime">
+              <option>12:00</option><option>13:00</option><option>14:00</option><option>17:00</option>
+              <option>18:00</option><option selected>19:00</option><option>20:00</option><option>21:00</option>
+            </select></label>
+          <label class="gp-field"><span>Сколько вас</span>
+            <select id="gcSize">
+              <option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option>
+              <option>7</option><option>8</option><option>10</option><option>12</option>
+            </select></label>
+        </div>
+        <label class="gp-field"><span>Ваше имя</span>
+          <input id="gcName" maxlength="24" autocomplete="given-name" placeholder="Например, Санжар"></label>
+        <div class="gp-error" id="gcError" role="alert"></div>
+        <button class="btn gp-submit" type="submit">Создать и отметить, что хочу</button>
+      </form>
+    </section>
+
+    <!-- 2. Встреча: шапка, мой голос, ссылка, подбор -->
+    <section id="gpMeet" hidden>
+      <div class="gp-box gp-head" id="gpHead"></div>
+      <div class="gp-box" id="gpVote" hidden></div>
+      <div class="gp-box gp-share" id="gpShare" hidden></div>
+      <div id="gpResults" hidden></div>
+    </section>
+
+    <div class="demo-strip">
+      <span class="icon">&#9888;&#65039;</span>
+      <span><b>Это демонстрация.</b> Кроме Circus Koktem, заведения в подборе придуманы для показа
+        и подписаны «демо». Голоса хранятся в самой ссылке: отправляйте в чат последнюю.</span>
+    </div>
+  </div>
+
+  <footer id="siteFooter"></footer>
+
+  <script src="venues.js"></script>
+  <script src="app.js"></script>
+  <script src="group.js"></script>
+  <script>
+    applyTheme(platform.theme);
+
+    var navLinks = {
+      left:  [{ text: 'Заведения', href: 'index.html#venuesHead' },
+              { text: 'Афиша',     href: 'events.html' }],
+      right: [{ text: 'Компанией', href: 'group.html' },
+              { text: 'Контакты',  href: 'index.html#contactHead' }]
+    };
+    mountHeader(document.getElementById('topbar'), {
+      banner: 'Не можете выбрать, куда пойти? Решите всей компанией',
+      city:   'Астана',
+      left:   navLinks.left,
+      right:  navLinks.right
+    });
+    renderPlatformSidebar(navLinks.left.concat(navLinks.right));
+    renderFooter(document.getElementById('siteFooter'));
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && document.body.classList.contains('menu-open')) closeSidebar();
+    });
+
+    document.getElementById('gpHeroTitle').innerHTML = heroTitleHtml('Куда пойдём?');
+    gpInit();
+  </script>
+</body>
+</html>
