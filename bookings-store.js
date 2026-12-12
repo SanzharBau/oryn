@@ -161,9 +161,12 @@ var OrynStore = (function () {
     var a = useUser ? auth() : null;
     var h = {
       'apikey': cfg.anonKey,
-      'Authorization': 'Bearer ' + (a && a.access_token ? a.access_token : cfg.anonKey),
       'Content-Type': 'application/json'
     };
+    // Новые ключи sb_publishable_… не JWT: их нельзя класть в Authorization.
+    // Старый anon-ключ (eyJ…) кладём как раньше.
+    if (a && a.access_token) h['Authorization'] = 'Bearer ' + a.access_token;
+    else if (cfg.anonKey.indexOf('sb_') !== 0) h['Authorization'] = 'Bearer ' + cfg.anonKey;
     Object.keys(extra || {}).forEach(function (k) { h[k] = extra[k]; });
     return h;
   }
