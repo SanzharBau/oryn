@@ -237,3 +237,64 @@ end $$;
 grant execute on function public.guest_booking(uuid) to anon, authenticated;
 grant execute on function public.guest_respond(uuid, text) to anon, authenticated;
 grant execute on function public.guest_feedback(uuid, int, text) to anon, authenticated;
+
+
+-- ============================================================================
+-- 7. ДЕПОЗИТ И БАНКЕТЫ
+-- ----------------------------------------------------------------------------
+-- Деньги идут прямо на Kaspi заведения (счёт на номер гостя или ссылка
+-- Kaspi Pay). Orын хранит только статус: ждём / счёт выставлен / оплачен.
+-- Отметку «оплачен» ставит сотрудник — гость её поставить не может.
+-- ============================================================================
+
+alter table public.bookings add column if not exists kind            text not null default 'table'
+  check (kind in ('table', 'banquet'));
+alter table public.bookings add column if not exists deposit         int  not null default 0 check (deposit >= 0);
+alter table public.bookings add column if not exists deposit_status  text not null default 'none'
+  check (deposit_status in ('none', 'required', 'invoiced', 'paid', 'refunded'));
+alter table public.bookings add column if not exists deposit_due     timestamptz;
+alter table public.bookings add column if not exists deposit_paid_at timestamptz;
+alter table public.bookings add column if not exists banquet         jsonb;
+
+-- Гость: заявка с сайта, депозит максимум «ждём оплату»
+drop policy if exists "guest can create booking" on public.bookings;
+create policy "guest can create booking" on public.bookings
+  for insert to anon
+  with check (status = 'new' and source = 'site' and date >= current_date - 1
+              and deposit_status in ('none', 'required') and deposit_paid_at is null);
+
+-- Бронь для гостя по ссылке: теперь и с депозитом и деталями банкета
+drop function if exists public.guest_booking(uuid);
+create function public.guest_booking(p_id uuid)
+returns table (id uuid, venue_id text, table_id text, date date, "time" text,
+               guests int, name text, status text, guest_reply text,
+               kind text, deposit int, deposit_status text, deposit_due timestamptz, banquet jsonb)
+language sql stable security definer set search_path = public as $$
+  select b.id, b.venue_id, b.table_id, b.date, b.time, b.guests, b.name, b.status, b.guest_reply,
+         b.kind, b.deposit, b.deposit_status, b.deposit_due, b.banquet
+  from public.bookings b where b.id = p_id
+$$;
+grant execute on function public.guest_booking(uuid) to anon, authenticated;
+
+-- Сообщение в Telegram о новой заявке: с депозитом и банкетом
+create or replace function private.notify_telegram() returns trigger
+language plpgsql security definer set search_path = public, private as $$
+declare msg text;
+begin
+  msg := case when new.kind = 'banquet' then '🎉 Заявка на банкет' else '🔔 Новая бронь' end || E'\n' ||
+         to_char(new.date, 'DD.MM') || ' в ' || new.time || ' · ' || new.guests || ' гост.' ||
+         coalesce(' · стол ' || new.table_id, '') || E'\n' ||
+         new.name || ' · ' || coalesce(new.phone, '') ||
+         coalesce(E'\n' || '📝 ' || nullif(new.note, ''), '') ||
+         case when new.kind = 'banquet' and new.banquet is not null then
+           E'\n' || coalesce(new.banquet->>'format', '') || coalesce(' · ' || (new.banquet->>'company'), '') ||
+           ' · ' || coalesce(new.banquet->>'hall', '') || ' · ' || coalesce(new.banquet->>'packageName', '') ||
+           E'\n' || 'Итого ≈ ' || coalesce(new.banquet->>'total', '?') || ' ₸'
+         else coalesce(E'\n' || '🎫 ' || new.event, '') end ||
+         case when new.deposit > 0 then
+           E'\n' || '💳 ' || case when new.kind = 'banquet' then 'Предоплата ' else 'Депозит ' end ||
+           new.deposit || ' ₸ — выставьте счёт в Kaspi на номер гостя'
+         else '' end;
+  perform private.tg_send(new.venue_id, msg);
+  return new;
+end $$;

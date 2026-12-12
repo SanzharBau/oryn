@@ -189,6 +189,19 @@
         'Оцените, пожалуйста, вечер, это 5 секунд: ' + siteUrl('review', { id: venue.id, b: b.id });
       return waUrl(b.phone, text);
     }
+    function depositOverdue(b) {
+      return b.depositStatus === 'required' && b.depositDue && new Date(b.depositDue).getTime() < Date.now();
+    }
+    function depositRemindLink(b) {
+      var d = venue.deposit || {};
+      var text = b.name + ', здравствуйте! Это ' + venue.name + '. Чтобы закрепить ' +
+        (b.kind === 'banquet' ? 'дату банкета' : 'бронь') + ' на ' + dayText(b.date) + ' в ' + b.time +
+        ', нужно оплатить ' + (b.kind === 'banquet' ? 'предоплату ' : 'депозит ') + money(b.deposit) + '. Сумма войдёт в счёт.\n' +
+        (d.kaspiPayUrl ? 'Оплатить в Kaspi: ' + d.kaspiPayUrl + '\n'
+                       : (b.depositStatus === 'invoiced' ? 'Счёт уже ждёт вас в приложении Kaspi.kz.\n' : '')) +
+        'Ваша бронь: ' + siteUrl('booking', { id: venue.id, b: b.id });
+      return waUrl(b.phone, text);
+    }
     function timeOf(iso) { var d = new Date(iso); return hhmm(d.getHours() * 60 + d.getMinutes()); }
 
 
@@ -293,6 +306,10 @@
       ];
       if (late.length) k.push(['Опаздывают', late.length, 'warn']);
       if (fresh.length) k.push(['Не подтверждены', fresh.length, 'new']);
+      var unpaid = state.list.filter(function (b) { return b.deposit && (b.depositStatus === 'required' || b.depositStatus === 'invoiced') && b.status !== 'cancelled'; });
+      if (unpaid.length) k.push(['Ждут депозит', money(unpaid.reduce(function (s, b) { return s + b.deposit; }, 0)), 'warn']);
+      var paid = state.list.filter(function (b) { return b.depositStatus === 'paid' && b.status !== 'cancelled'; });
+      if (paid.length) k.push(['Депозитов оплачено', money(paid.reduce(function (s, b) { return s + b.deposit; }, 0))]);
       document.getElementById('hsKpis').innerHTML = k.map(function (x) {
         return '<div class="hs-kpi' + (x[2] ? ' ' + x[2] : '') + '"><span>' + x[0] + '</span><b>' + x[1] + '</b></div>';
       }).join('');
@@ -351,6 +368,8 @@
       { id: 'new',    text: 'Новые',      test: function (b) { return b.status === 'new'; } },
       { id: 'wait',   text: 'Ожидаем',    test: function (b) { return b.status === 'new' || b.status === 'confirmed'; } },
       { id: 'in',     text: 'В зале',     test: function (b) { return b.status === 'seated'; } },
+      { id: 'pay',    text: 'Ждут оплату', test: function (b) { return b.deposit && (b.depositStatus === 'required' || b.depositStatus === 'invoiced') && b.status !== 'cancelled'; } },
+      { id: 'banq',   text: 'Банкеты',    test: function (b) { return b.kind === 'banquet' && b.status !== 'cancelled'; } },
       { id: 'closed', text: 'Закрытые',   test: function (b) { return ['done', 'no_show', 'cancelled'].indexOf(b.status) !== -1; } }
     ];
 
@@ -374,6 +393,11 @@
         if (isLate(b)) a.push(['no_show', 'Не пришли', 'btn btn-ghost']);
         a.push(['cancelled', 'Отменить', 'btn btn-ghost']);
       }
+      if (b.deposit && b.status !== 'cancelled') {
+        if (b.depositStatus === 'required') a.push(['dep:invoiced', 'Выставил счёт в Kaspi', 'btn btn-ghost']);
+        if (b.depositStatus === 'required' || b.depositStatus === 'invoiced') a.push(['dep:paid', 'Депозит оплачен', 'btn']);
+      }
+      if (b.status === 'cancelled' && b.depositStatus === 'paid') a.push(['dep:refunded', 'Депозит вернули', 'btn btn-ghost']);
       if (b.status === 'seated')    a.push(['done', 'Ушли, стол свободен', 'btn']);
       if (['done', 'no_show', 'cancelled'].indexOf(b.status) !== -1) a.push(['confirmed', 'Вернуть', 'btn btn-ghost']);
       return a;
@@ -411,7 +435,14 @@
         if (b.guestReply === 'confirmed' && open) extra += ' <span class="hs-pill gok">гость подтвердил</span>';
         if (b.guestReply === 'cancelled') extra += ' <span class="hs-pill bad">отменил сам</span>';
         if (fb) extra += ' <span class="hs-pill star' + (fb.score <= 3 ? ' low' : '') + '">★ ' + fb.score + '</span>';
+        if (b.kind === 'banquet') extra = ' <span class="hs-pill bq">Банкет</span>' + extra;
+        var depOpen = b.deposit && (b.depositStatus === 'required' || b.depositStatus === 'invoiced') && b.status !== 'cancelled';
+        if (b.deposit && b.depositStatus === 'paid') extra += ' <span class="hs-pill dep paid">депозит ' + money(b.deposit) + ' оплачен</span>';
+        else if (depOpen) extra += ' <span class="hs-pill dep' + (depositOverdue(b) ? ' over' : '') + '">' +
+          (depositOverdue(b) ? 'депозит не оплачен, срок вышел' : (b.depositStatus === 'invoiced' ? 'счёт в Kaspi выставлен · ' : 'ждём депозит · ') + money(b.deposit)) + '</span>';
         var wa = '';
+        var payLink = depOpen && b.phone
+          ? ' · <a href="' + depositRemindLink(b) + '" target="_blank" rel="noopener">Напомнить об оплате</a>' : '';
         if (b.phone && open) {
           wa = ' · <a href="' + remindLink(b) + '" target="_blank" rel="noopener" data-mark="remindedAt" data-id="' + b.id + '">' +
                (b.remindedAt ? 'Напомнить ещё раз' : 'Напомнить в WhatsApp') + '</a>' +
@@ -432,9 +463,13 @@
               '</span>' + extra + '</div>' +
             '<div class="hs-meta">' + meta.join(' · ') + '</div>' +
             (b.note ? '<div class="hs-note">' + esc(b.note) + '</div>' : '') +
+            (b.banquet ? '<div class="hs-banquet">' + esc(b.banquet.format || '') + (b.banquet.company ? ' · ' + esc(b.banquet.company) : '') +
+              ' · ' + esc(b.banquet.hall || '') + ' · ' + esc(b.banquet.packageName || '') + ' ' + money(b.banquet.pricePerGuest) + '/гость' +
+              (b.banquet.extras && b.banquet.extras.length ? ' · ' + esc(b.banquet.extras.join(', ')) : '') +
+              ' · <b>итого ' + money(b.banquet.total) + '</b></div>' : '') +
             (fb && fb.text ? '<div class="hs-review">' + (fb.score <= 3 ? 'Жалоба гостя: ' : 'Отзыв: ') + esc(fb.text) + '</div>' : '') +
             '<div class="hs-contact">' +
-              (b.phone ? '<a href="tel:' + esc(onlyDigits(b.phone)) + '">' + esc(b.phone) + '</a>' + wa : '') +
+              (b.phone ? '<a href="tel:' + esc(onlyDigits(b.phone)) + '">' + esc(b.phone) + '</a>' + wa + payLink : '') +
               '<label class="hs-move">Стол <select data-move="' + b.id + '">' + tableOptions(b) + '</select></label>' +
             '</div>' +
           '</div>' +
@@ -470,6 +505,12 @@
       OrynStore.update(id, patch).catch(function (e) { toast('Не сохранилось: ' + e.message); load(); });
     }
     function setStatus(id, status) {
+      if (status.indexOf('dep:') === 0) {   // кнопки депозита
+        var ds = status.slice(4), p = { depositStatus: ds };
+        if (ds === 'paid') p.depositPaidAt = new Date().toISOString();
+        change(id, p);
+        return;
+      }
       var patch = { status: status };
       if (status === 'seated') patch.seatedAt = new Date().toISOString();
       change(id, patch);
@@ -526,6 +567,13 @@
       if (b.name.length < 2) { err.textContent = 'Введите имя'; return; }
       if (!walk && onlyDigits(b.phone).length < 10) { err.textContent = 'Введите телефон полностью'; return; }
       b.status = walk ? 'seated' : 'confirmed';   // сотрудник сам принял бронь — она уже подтверждена
+      if (!walk) {   // депозит по тем же правилам, что и на сайте
+        b.deposit = depositFor(venue, b);
+        if (b.deposit) {
+          b.depositStatus = 'required';
+          b.depositDue = new Date(Date.now() + ((venue.deposit.payWithinMin || 60) * 60000)).toISOString();
+        }
+      }
       if (walk) b.seatedAt = new Date().toISOString();
 
       var btn = this;
