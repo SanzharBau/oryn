@@ -2494,6 +2494,84 @@ ul.a-list { list-style: square; }
 
 
 /* ============================================================================
+   14б. ЭКРАН ХОСТЕС (hostess.html)
+   ----------------------------------------------------------------------------
+   Планшет у входа: слева зал, справа брони дня. Кнопки крупные — по ним
+   попадают пальцем на ходу.
+   ============================================================================ */
+
+.hs-demo { padding: 12px var(--gut); background: #FFF6E5; color: #6B4A12; font-size: 14px; line-height: 1.5; border-bottom: 1px solid #F0DDB5; }
+.hs-demo a { color: inherit; text-decoration: underline; }
+
+.hs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; padding: 16px var(--gut); border-bottom: 1px solid var(--border); }
+.hs-dates { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hs-dates input[type="date"] { min-height: 38px; padding: 0 10px; border: 1px solid var(--border); background: #fff; font: inherit; font-size: 14px; }
+.hs-dates { flex: 1; }
+.hs-kpis { order: 3; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
+.hs-kpi { display: flex; align-items: baseline; gap: 8px; padding: 6px 14px; border: 1px solid var(--border); background: #fff; }
+.hs-kpi span { color: var(--muted); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
+.hs-kpi b { color: var(--red); font-family: var(--serif); font-size: 22px; font-weight: 500; line-height: 1; }
+.hs-kpi.warn { border-color: var(--st-soon); }
+.hs-kpi.warn b { color: #A35F12; }
+.hs-kpi.new { border-color: var(--coral); }
+.hs-kpi.new b { color: var(--coral); }
+.hs-actions { display: flex; gap: 10px; }
+
+.hs { display: grid; grid-template-columns: 1.15fr 1fr; gap: 28px; padding: 20px var(--gut) 60px; align-items: start; }
+.hs-plan-col { position: sticky; top: 84px; }
+.hs-plan-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; }
+.hs-legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 13px; }
+.hs-legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; vertical-align: 0; }
+.hs-plan { border: 1px solid var(--border); background: #fff; }
+.hs-plan .fp-svg { display: block; width: 100%; height: auto; }
+.hs-table-info { margin-top: 12px; }
+.hs-ti { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; background: var(--surface); }
+.hs-ti > div { flex: 1; min-width: 180px; font-size: 15px; }
+.hs-ti span { color: var(--muted); font-size: 13px; }
+
+.hs-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.hs-filters small { margin-left: 4px; opacity: 0.7; }
+
+.hs-card { display: grid; grid-template-columns: 70px 1fr; gap: 6px 14px; margin-bottom: 12px; padding: 14px 16px; background: #fff; border: 1px solid var(--border); border-left: 4px solid var(--st-reserved); }
+.hs-card.st-new { border-left-color: var(--coral); }
+.hs-card.st-ok  { border-left-color: var(--st-reserved); }
+.hs-card.st-in  { border-left-color: var(--st-busy); }
+.hs-card.st-off, .hs-card.st-bad { opacity: 0.6; }
+.hs-card.late   { border-left-color: var(--st-soon); background: #FFFAF2; }
+.hs-time { color: var(--red); font-family: var(--serif); font-size: 28px; font-weight: 500; line-height: 1; }
+.hs-name { color: var(--text); font-size: 18px; font-weight: 500; }
+.hs-pill { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 500; vertical-align: 2px; background: var(--sand); color: var(--muted); }
+.hs-pill.new  { background: #FDE8E6; color: #B0322B; }
+.hs-pill.ok   { background: #E9EEF3; color: var(--red); }
+.hs-pill.in   { background: #FBE4E1; color: #A1301F; }
+.hs-pill.late { background: #FCEBD3; color: #8A5300; }
+.hs-pill.bad  { background: #EEE; color: #555; }
+.hs-meta { margin-top: 4px; color: var(--muted); font-size: 14px; }
+.hs-note { margin-top: 6px; padding: 6px 10px; background: #FFF6E5; color: #6B4A12; font-size: 14px; }
+.hs-contact { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; font-size: 14px; }
+.hs-contact a { color: var(--red); text-decoration: underline; }
+.hs-move { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.hs-move select { min-height: 32px; padding: 0 6px; border: 1px solid var(--border); background: #fff; font: inherit; font-size: 13px; }
+.hs-main { min-width: 0; }
+.hs-btns { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.hs-btns .btn { min-height: 44px; }
+
+.hs-toast { position: fixed; left: 50%; bottom: 24px; z-index: 50; max-width: 92vw; padding: 14px 20px; background: var(--red); color: #fff; font-size: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); transform: translate(-50%, 140%); transition: transform 0.3s; }
+.hs-toast.show { transform: translate(-50%, 0); }
+
+@media (max-width: 1000px) {
+  .hs { grid-template-columns: 1fr; }
+  .hs-plan-col { position: static; }
+}
+@media (max-width: 640px) {
+  .hs-card { grid-template-columns: 1fr; }
+  .hs-btns { grid-column: 1; }
+  .hs-actions { width: 100%; }
+  .hs-actions .btn { flex: 1; }
+}
+
+
+/* ============================================================================
    15. ПОДВАЛ
    ----------------------------------------------------------------------------
    Как у ONYX: сверху тёмно-синяя бегущая строка «Забронировать стол»,

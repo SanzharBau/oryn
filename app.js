@@ -803,11 +803,11 @@ function circlePhotosHtml(photos) {
 /* ============================================================================
    8. МОДАЛЬНОЕ ОКНО БРОНИ
    ----------------------------------------------------------------------------
-   Пока без сервера: заявка складывается в массив bookings в памяти браузера.
-   Когда появится backend — отправку добавим в одном месте, в submitBooking().
+   Заявка уходит через OrynStore (bookings-store.js): в базу Supabase,
+   если она настроена в config.js, иначе в демо-хранилище браузера.
    ============================================================================ */
 
-var bookings = [];       // заявки текущей сессии (при перезагрузке страницы очищаются)
+var bookings = [];       // заявки, отправленные с этой страницы (сразу видны на карте)
 var bookingTable = null; // стол, с которого открыли форму (может быть null)
 
 /* Список времени от 10:00 до 23:30 с шагом 30 минут */
@@ -976,20 +976,45 @@ function submitBooking(venue) {
     if (time < nowStr) return showError('Это время сегодня уже прошло');
   }
 
-  /* --- Заявка принята --- */
+  /* --- Собираем заявку --- */
   var booking = {
+    venueId: venue.id,
     venue: venue.name,
     table: bookingTable ? bookingTable.id : 'на усмотрение администратора',
     tableId: bookingTable ? bookingTable.id : null,
     date: date, time: time, guests: guests, name: name, phone: phone, note: note,
     event: bookingEvent ? bookingEvent.title : null,   // бронь под событие из афиши
-    createdAt: new Date().toISOString()
+    source: 'site'
   };
-  bookings.push(booking);
 
-  /* Сюда позже встанет отправка на сервер:
-     fetch('/api/bookings', { method:'POST', body: JSON.stringify(booking) }) */
-  console.log('Новая заявка:', booking);
+  /* --- Отправка: в базу (или в демо-хранилище браузера), см. bookings-store.js --- */
+  var submitBtn = document.getElementById('bookingSubmit');
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Отправляем…';
+
+  var save = (typeof OrynStore !== 'undefined')
+    ? OrynStore.create(booking)
+    : Promise.resolve(Object.assign({ createdAt: new Date().toISOString() }, booking));
+
+  save.then(function (saved) {
+    booking.id = saved.id;
+    booking.createdAt = saved.createdAt;
+    bookings.push(booking);
+    showBookingDone(venue, booking);
+  }).catch(function () {
+    var tel = venue.contacts && venue.contacts.phone;
+    showError('Не получилось отправить заявку. Проверьте интернет и попробуйте ещё раз' +
+              (tel ? ' или позвоните: ' + tel : ''));
+  }).then(function () {
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Отправить заявку';
+  });
+}
+
+/* Экран «Заявка принята» */
+function showBookingDone(venue, booking) {
+  var date = booking.date, time = booking.time, guests = booking.guests;
+  var name = booking.name, phone = booking.phone, note = booking.note;
 
   document.getElementById('bookingSummary').innerHTML =
     '<div><b>Заведение:</b> ' + esc(venue.name) + '</div>' +

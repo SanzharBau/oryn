@@ -1,0 +1,146 @@
+-- ============================================================================
+-- Orын — база броней (Supabase)
+-- ----------------------------------------------------------------------------
+-- Как применить: Supabase → SQL Editor → New query → вставить весь файл → Run.
+-- Файл можно запускать повторно: всё создаётся «если ещё нет».
+--
+-- Что внутри:
+--   1. Таблица bookings — все брони.
+--   2. Таблица staff — кто из сотрудников к какому заведению имеет доступ.
+--   3. Правила доступа (RLS):
+--        • гость с сайта может ТОЛЬКО добавить заявку (не читать чужие);
+--        • сотрудник видит и меняет брони своего заведения.
+--   4. Функция busy_slots — карта гостя узнаёт занятые столы без имён и телефонов.
+--   5. Уведомление менеджеру в Telegram о каждой новой заявке с сайта.
+-- ============================================================================
+
+
+-- 1. БРОНИ ------------------------------------------------------------------
+create table if not exists public.bookings (
+  id          uuid primary key default gen_random_uuid(),
+  venue_id    text not null,                       -- id из venues.js, например 'circus'
+  table_id    text,                                -- номер стола или null
+  date        date not null,
+  time        text not null check (time ~ '^[0-2][0-9]:[0-5][0-9]$'),
+  guests      int  not null check (guests between 1 and 50),
+  name        text not null check (char_length(name) between 1 and 80),
+  phone       text check (phone is null or char_length(phone) <= 30),
+  note        text check (note is null or char_length(note) <= 300),
+  event       text,
+  source      text not null default 'site'
+              check (source in ('site', 'phone', 'whatsapp', 'instagram', 'walkin')),
+  status      text not null default 'new'
+              check (status in ('new', 'confirmed', 'seated', 'done', 'no_show', 'cancelled')),
+  seated_at   timestamptz,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+create index if not exists bookings_venue_date on public.bookings (venue_id, date);
+
+create or replace function public.touch_updated_at() returns trigger
+language plpgsql as $$
+begin new.updated_at := now(); return new; end $$;
+
+drop trigger if exists bookings_touch on public.bookings;
+create trigger bookings_touch before update on public.bookings
+  for each row execute function public.touch_updated_at();
+
+
+-- 2. СОТРУДНИКИ -------------------------------------------------------------
+-- Пользователя создаёте в Authentication → Users → Add user (почта + пароль),
+-- потом одной строкой даёте ему доступ к заведению (см. docs/backend-setup.md).
+create table if not exists public.staff (
+  user_id   uuid not null references auth.users (id) on delete cascade,
+  venue_id  text not null,
+  role      text not null default 'hostess' check (role in ('owner', 'manager', 'hostess')),
+  primary key (user_id, venue_id)
+);
+
+
+-- 3. ПРАВИЛА ДОСТУПА --------------------------------------------------------
+alter table public.bookings enable row level security;
+alter table public.staff    enable row level security;
+
+-- Гость с сайта: только новая заявка с сайта, на сегодня или позже.
+drop policy if exists "guest can create booking" on public.bookings;
+create policy "guest can create booking" on public.bookings
+  for insert to anon
+  with check (status = 'new' and source = 'site' and date >= current_date - 1);
+
+-- Сотрудник: всё по своему заведению.
+drop policy if exists "staff read" on public.bookings;
+create policy "staff read" on public.bookings
+  for select to authenticated
+  using (exists (select 1 from public.staff s where s.user_id = auth.uid() and s.venue_id = bookings.venue_id));
+
+drop policy if exists "staff insert" on public.bookings;
+create policy "staff insert" on public.bookings
+  for insert to authenticated
+  with check (exists (select 1 from public.staff s where s.user_id = auth.uid() and s.venue_id = bookings.venue_id));
+
+drop policy if exists "staff update" on public.bookings;
+create policy "staff update" on public.bookings
+  for update to authenticated
+  using (exists (select 1 from public.staff s where s.user_id = auth.uid() and s.venue_id = bookings.venue_id));
+
+drop policy if exists "staff sees own rows" on public.staff;
+create policy "staff sees own rows" on public.staff
+  for select to authenticated using (user_id = auth.uid());
+
+
+-- 4. ЗАНЯТЫЕ СТОЛЫ ДЛЯ КАРТЫ ГОСТЯ ------------------------------------------
+-- Только стол, время и статус. Имена и телефоны наружу не уходят.
+create or replace function public.busy_slots(p_venue text, p_date date)
+returns table (table_id text, "time" text, status text, seated_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select b.table_id, b.time, b.status, b.seated_at
+  from public.bookings b
+  where b.venue_id = p_venue and b.date = p_date
+    and b.status in ('new', 'confirmed', 'seated')
+    and b.table_id is not null
+$$;
+grant execute on function public.busy_slots(text, date) to anon, authenticated;
+
+
+-- 5. УВЕДОМЛЕНИЕ В TELEGRAM -------------------------------------------------
+-- Токен бота и чат хранятся в отдельной схеме private — через API сайта
+-- её не видно. Заполняются одной командой (см. docs/backend-setup.md).
+create extension if not exists pg_net;
+create schema if not exists private;
+
+create table if not exists private.telegram (
+  venue_id   text primary key,      -- для какого заведения
+  bot_token  text not null,         -- от @BotFather
+  chat_id    text not null          -- куда слать: личный чат менеджера или группа
+);
+revoke all on schema private from anon, authenticated;
+
+create or replace function private.notify_telegram() returns trigger
+language plpgsql security definer set search_path = public, private as $$
+declare
+  tg   private.telegram%rowtype;
+  msg  text;
+begin
+  select * into tg from private.telegram where venue_id = new.venue_id;
+  if not found then return new; end if;
+
+  msg := '🔔 Новая бронь' || E'\n' ||
+         to_char(new.date, 'DD.MM') || ' в ' || new.time || ' · ' || new.guests || ' гост.' ||
+         coalesce(' · стол ' || new.table_id, '') || E'\n' ||
+         new.name || ' · ' || coalesce(new.phone, '') ||
+         coalesce(E'\n' || '📝 ' || nullif(new.note, ''), '') ||
+         coalesce(E'\n' || '🎫 ' || new.event, '');
+
+  perform net.http_post(
+    url     := 'https://api.telegram.org/bot' || tg.bot_token || '/sendMessage',
+    body    := jsonb_build_object('chat_id', tg.chat_id, 'text', msg),
+    headers := '{"Content-Type": "application/json"}'::jsonb
+  );
+  return new;
+end $$;
+
+drop trigger if exists bookings_notify on public.bookings;
+create trigger bookings_notify after insert on public.bookings
+  for each row when (new.source = 'site')
+  execute function private.notify_telegram();
