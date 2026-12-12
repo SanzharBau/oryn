@@ -520,6 +520,18 @@
 
     var state = { guests: 2, date: todayISO(), time: null, zone: 'all', selected: null };
 
+    /* Пришли из группового выбора (group.html): ссылка несёт число гостей,
+       дату и время встречи — карта зала сразу показывает столы под компанию */
+    (function presetFromUrl() {
+      var q = new URLSearchParams(location.search);
+      var g = parseInt(q.get('guests'), 10);
+      if (g > 0) state.guests = Math.max(1, Math.min(cfg.maxGuests || 12, g));
+      var d = q.get('date');
+      if (d && /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= todayISO()) state.date = d;
+      var t = q.get('time');
+      if (t && /^\d{2}:\d{2}$/.test(t)) state.time = t;
+    })();
+
 
     /* ---------------- 1. Слоты времени ---------------- */
     function slotsFor(date) {
@@ -875,10 +887,10 @@
       if (b1) b1.addEventListener('click', function () { openBooking(state.selected, preset(bookingTime())); });
       var b2 = document.getElementById('fpBookSoon');
       if (b2) b2.addEventListener('click', function () { openBooking(state.selected, preset(bookingTime(live(state.selected).minutes))); });
-      var bv = document.getElementById('fpView');
-      if (bv) bv.addEventListener('click', function () { showTableView(state.selected); });
       var wl = document.getElementById('fpWaitlist');
       if (wl) wl.addEventListener('click', function () { openWaitlist(preset(bookingTime())); });
+      var bv = document.getElementById('fpView');
+      if (bv) bv.addEventListener('click', function () { showTableView(state.selected); });
       var b3 = document.getElementById('fpAnyTable');
       if (b3) b3.addEventListener('click', function () { openBooking(null, preset(bookingTime())); });
       panel.querySelectorAll('[data-time]').forEach(function (b) {

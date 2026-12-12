@@ -364,7 +364,7 @@ var OrynStore = (function () {
   /* Демо-брони на сегодня, чтобы экран хостес на встрече не был пустым.
      Добавляются один раз на дату; имена выдуманные и помечены demo. */
   function seedDemo(venue, date) {
-    if (LIVE) return;
+    if (LIVE || !venue.hall) return;
     var all = demoAll();
     if (all.some(function (b) { return b.venueId === venue.id && b.date === date && b.demo; })) return;
     var tables = venue.hall.tables.filter(function (t) { return t.shape !== 'stool'; });
@@ -610,7 +610,7 @@ var OrynStore = (function () {
   /* Демо: история визитов за два месяца и карточки — чтобы база гостей
      на встрече выглядела живой. Один раз на браузер. */
   function seedHistory(venue) {
-    if (LIVE || localStorage.getItem('oryn.history.v1')) return;
+    if (LIVE || !venue.hall || localStorage.getItem('oryn.history.v1')) return;
     var all = demoAll(), fb = feedbackDemoAll(), prof = profilesDemo();
     var tables = venue.hall.tables.filter(function (t) { return t.shape !== 'stool'; });
     function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }

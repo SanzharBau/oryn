@@ -3563,3 +3563,135 @@ body.has-cart .action-bar { display: none; }
 /* Тур 360° (vendor/pannellum) */
 .pano { width: 100%; height: min(70vh, 560px); background: var(--navy); }
 .pano .pnlm-tooltip span { font-family: var(--sans); }
+
+
+/* ============================================================================
+   «КУДА ПОЙДЁМ?» — групповой выбор заведения (group.html, group.js)
+   ============================================================================ */
+
+.gp-page { padding-bottom: 100px; }
+.gp-page > * { max-width: 760px; }
+.gp-box {
+  margin-top: 40px;
+  padding: 32px;
+  background: var(--background);
+  border: 1px solid var(--border);
+}
+.gp-box + .gp-box { margin-top: 18px; }
+
+.gp-how { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 30px; }
+.gp-how div { font-size: 14px; line-height: 1.45; color: var(--muted); }
+.gp-how b {
+  display: flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; margin-bottom: 10px;
+  border-radius: 50%; background: var(--red); color: var(--cream); font-weight: 500;
+}
+
+.gp-form { display: grid; gap: 18px; }
+.gp-row { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 14px; }
+.gp-field { display: grid; gap: 6px; }
+.gp-field span { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.gp-field input, .gp-field select {
+  min-height: 48px; padding: 0 14px; width: 100%;
+  font: inherit; font-size: 16px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 0;
+}
+.gp-field input:focus, .gp-field select:focus { outline: 2px solid var(--gold); outline-offset: -1px; }
+.gp-error { min-height: 1px; color: var(--coral); font-size: 14px; }
+.gp-submit { width: 100%; }
+
+/* Шапка встречи */
+.gp-head { border-color: var(--red); }
+.gp-eyebrow { font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); }
+.gp-title { margin: 6px 0 16px; font-family: 'Cormorant Garamond', serif; font-weight: 400; font-size: clamp(30px, 5vw, 42px); line-height: 1.05; }
+.gp-picked { margin: -4px 0 16px; padding: 12px 16px; background: var(--red); color: var(--cream); font-size: 16px; }
+.gp-picked a { color: var(--cream); text-decoration: underline; }
+.gp-progress { height: 6px; background: var(--surface); overflow: hidden; }
+.gp-progress span { display: block; height: 100%; background: var(--gold); transition: width 0.4s ease-out; }
+.gp-progress-text { margin-top: 8px; font-size: 14px; color: var(--muted); }
+.gp-people { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.gp-person {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 4px 12px 4px 4px; border: 1px solid var(--border); border-radius: 999px; font-size: 14px;
+}
+.gp-person i {
+  display: flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 50%;
+  background: var(--red); color: var(--cream); font-style: normal; font-size: 13px;
+}
+.gp-person.me { border-color: var(--gold); }
+.gp-person.empty { color: var(--muted); border-style: dashed; }
+.gp-person.empty i { background: var(--surface); color: var(--muted); }
+
+/* Анкета */
+.gp-step { margin: 0 0 18px; font-family: 'Cormorant Garamond', serif; font-weight: 400; font-size: 30px; }
+.gp-q { margin: 26px 0 10px; font-weight: 500; }
+.gp-q small { margin-left: 6px; font-weight: 300; color: var(--muted); font-size: 13px; }
+.gp-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.gp-chip {
+  position: relative; display: inline-flex; align-items: center; gap: 6px;
+  min-height: 42px; padding: 0 16px;
+  font: inherit; font-size: 15px; color: var(--text);
+  background: var(--background); border: 1px solid var(--border); border-radius: 999px; cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.1s ease-out;
+}
+.gp-chip:hover { border-color: var(--red); }
+.gp-chip:active { transform: scale(0.96); }
+.gp-chip.on { background: var(--red); border-color: var(--red); color: var(--cream); }
+.gp-chip.no { background: var(--surface); border-color: var(--coral); color: var(--muted); text-decoration: line-through; }
+.gp-chip .gp-mark { font-weight: 500; }
+.gp-chip.on .gp-mark { color: var(--gold); }
+.gp-chip.no .gp-mark { color: var(--coral); text-decoration: none; }
+#gpVote .gp-submit { margin-top: 28px; }
+
+/* Поделиться */
+.gp-share { background: var(--surface); }
+.gp-share-text { font-size: 15px; line-height: 1.5; }
+.gp-share-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; }
+
+/* Подбор */
+#gpResults { margin-top: 56px; }
+.gp-lead { margin: -8px 0 20px; color: var(--muted); }
+.gp-list { display: grid; gap: 14px; }
+.gp-card { padding: 22px 24px; border: 1px solid var(--border); background: var(--background); }
+.gp-card.best { border: 2px solid var(--red); }
+.gp-card.picked { box-shadow: 0 0 0 3px rgba(181, 124, 58, 0.35); }
+.gp-card-top { display: flex; align-items: center; gap: 14px; }
+.gp-emoji { font-size: 34px; line-height: 1; }
+.gp-card-name { flex: 1; min-width: 0; }
+.gp-card-title { font-size: 20px; font-weight: 500; }
+.gp-card-sub { margin-top: 2px; font-size: 14px; color: var(--muted); }
+.gp-score { text-align: right; }
+.gp-score b { display: block; font-family: 'Cormorant Garamond', serif; font-weight: 500; font-size: 34px; line-height: 1; color: var(--red); }
+.gp-score span { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.gp-pros, .gp-cons { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.gp-pros li::before { content: '✓ '; color: #2E8B57; font-weight: 500; }
+.gp-cons li { color: var(--muted); }
+.gp-cons li::before { content: '! '; color: var(--gold); font-weight: 500; }
+.gp-cons li.bad::before { color: var(--coral); }
+.gp-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 18px; }
+.gp-demo-note { font-size: 13px; color: var(--muted); }
+.gp-picked-tag { font-size: 14px; color: var(--gold); font-weight: 500; }
+
+/* Плашка на главной */
+.gp-promo { margin-top: 90px; background: var(--red); color: var(--cream); }
+.gp-promo-in {
+  width: min(var(--wrap), 100% - var(--gut) * 2); margin: 0 auto; padding: 56px 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 32px;
+}
+.gp-promo .eyebrow { color: var(--gold); }
+.gp-promo h2 { margin: 8px 0 10px; font-family: 'Cormorant Garamond', serif; font-weight: 400; font-size: clamp(30px, 4vw, 46px); line-height: 1.05; }
+.gp-promo p { max-width: 56ch; opacity: 0.85; line-height: 1.5; }
+.gp-promo .btn { flex-shrink: 0; }
+
+@media (max-width: 640px) {
+  .gp-box { padding: 22px 18px; }
+  .gp-how { grid-template-columns: 1fr; gap: 10px; }
+  .gp-how div { display: flex; align-items: center; gap: 12px; }
+  .gp-how b { margin: 0; flex-shrink: 0; }
+  .gp-row { grid-template-columns: 1fr 1fr; }
+  .gp-row .gp-field:first-child { grid-column: 1 / -1; }
+  .gp-card { padding: 18px; }
+  .gp-promo-in { flex-direction: column; align-items: flex-start; padding: 44px 0; }
+}
+.gp-page [hidden] { display: none !important; }
