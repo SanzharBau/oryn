@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
   <title>База гостей</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -41,6 +43,9 @@
     <input type="search" class="gb-search" id="gbSearch" placeholder="Имя или телефон" aria-label="Поиск гостя">
     <div class="hs-filters gb-filters" id="gbFilters"></div>
     <div class="hs-kpis" id="gbKpis"></div>
+    <div class="gb-tools" id="gbTools" hidden>
+      <button class="btn btn-ghost btn-small" type="button" id="gbExport">Выгрузить в файл</button>
+    </div>
   </div>
 
   <main class="gb">
@@ -219,8 +224,14 @@
         '<div class="gb-history">' + (g.bookings.length ? g.bookings.slice(0, 20).map(function (b) {
           var st = { done: 'был', seated: 'в зале', no_show: 'не пришёл', cancelled: 'отменил', 'new': 'заявка', confirmed: 'ждём', waitlist: 'лист ожидания' }[b.status] || b.status;
           return '<div class="gb-h"><span>' + esc(prettyDate(b.date)) + ', ' + esc(b.time) + '</span><span>' + b.guests + ' ' + guestWord(b.guests) +
-            (b.tableId ? ' · ' + esc(b.tableId) : '') + '</span><span class="gb-st ' + b.status + '">' + st + '</span></div>';
-        }).join('') : '<p class="kds-empty">Броней ещё не было.</p>') + '</div>';
+            (b.tableId ? ' · ' + esc(b.tableId) : '') + '</span><span class="gb-st st-' + esc(b.status) + '">' + esc(st) + '</span></div>';
+        }).join('') : '<p class="kds-empty">Броней ещё не было.</p>') + '</div>' +
+        /* Гость попросил удалить его данные — право по закону о персональных данных */
+        (state.role === 'owner' || state.role === 'manager'
+          ? '<div class="gb-danger"><button type="button" id="gbErase">Удалить данные гостя</button>' +
+            '<small>Если гость попросил. Имя, телефон, заметки и день рождения сотрутся, будущие брони отменятся. ' +
+            'Прошлые визиты останутся в статистике без имени. Вернуть нельзя.</small></div>'
+          : '');
 
       host.querySelectorAll('[data-tag]').forEach(function (b) {
         b.onclick = function () {
@@ -233,6 +244,25 @@
         if (e.key !== 'Enter' || !this.value.trim()) return;
         g.tags.push(this.value.trim()); this.value = ''; renderCard();
       });
+      var eraseBtn = document.getElementById('gbErase');
+      if (eraseBtn) eraseBtn.onclick = function () {
+        /* Два нажатия: первое меняет надпись, второе удаляет */
+        if (!eraseBtn.dataset.sure) {
+          eraseBtn.dataset.sure = '1';
+          eraseBtn.textContent = 'Точно удалить данные: ' + g.name + '? Нажмите ещё раз';
+          return;
+        }
+        eraseBtn.disabled = true;
+        OrynStore.eraseGuest(venue.id, g.key).then(function (n) {
+          toast('Данные гостя удалены. Затронуто броней: ' + (n || 0));
+          state.open = null;
+          document.getElementById('gbCard').innerHTML = '<p class="kds-empty">Данные гостя удалены. Запись об этом есть в журнале действий.</p>';
+          load();
+        }).catch(function (e) {
+          eraseBtn.disabled = false;
+          toast(/forbidden/.test(e.message) ? 'Удалять данные может только владелец или управляющий' : 'Не удалилось: ' + e.message);
+        });
+      };
       document.getElementById('gbSave').onclick = function () {
         g.birthday = document.getElementById('gbBday').value || null;
         g.notes = document.getElementById('gbNotes').value.trim();
@@ -243,8 +273,35 @@
 
     document.getElementById('gbSearch').addEventListener('input', function () { state.q = this.value.trim(); render(); });
 
+    /* Выгрузка базы в файл для Excel. Только владелец и управляющий; каждая
+       выгрузка записывается в журнал действий — видно, кто и когда забрал базу. */
+    function csvCell(v) {
+      v = String(v == null ? '' : v);
+      /* Чтобы Excel не принял текст за формулу. Обычный телефон «+7 701…» не трогаем. */
+      if (/^[=\-@\t\r]/.test(v) || (v[0] === '+' && !/^\+[\d\s()\-]+$/.test(v))) v = "'" + v;
+      return '"' + v.replace(/"/g, '""') + '"';
+    }
+    document.getElementById('gbExport').onclick = function () {
+      var rows = [['Имя', 'Телефон', 'Визитов', 'Последний визит', 'Не пришёл', 'Средняя компания', 'Оценка', 'День рождения', 'Теги', 'Заметки']];
+      state.all.forEach(function (g) {
+        rows.push([g.name, g.phone, g.visits, g.lastVisit || '', g.noShows, g.avgGuests || '', g.avgScore || '',
+                   g.birthday ? g.birthday.slice(5) : '', g.tags.join(', '), g.notes]);
+      });
+      var csv = '\uFEFF' + rows.map(function (r) { return r.map(csvCell).join(';'); }).join('\r\n');
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      a.download = 'gosti-' + venue.id + '-' + todayISO() + '.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+      OrynStore.logAction(venue.id, 'guests.export', { rows: state.all.length });
+      toast('Файл скачан. Выгрузка записана в журнал действий.');
+    };
+
     function load() {
-      return OrynStore.guestBook(venue.id).then(function (list) {
+      return OrynStore.myRole(venue.id).catch(function () { return 'hostess'; }).then(function (role) {
+        state.role = role;
+        document.getElementById('gbTools').hidden = !(role === 'owner' || role === 'manager');
+        return OrynStore.guestBook(venue.id);
+      }).then(function (list) {
         state.all = list;
         if (!state.open && location.hash.length > 1) state.open = location.hash.slice(1);   // пришли с экрана хостес
         if (!state.open) {   // по умолчанию открываем ближайшего именинника или самого частого гостя

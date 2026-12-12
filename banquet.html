@@ -130,11 +130,18 @@
           '<div class="bq-row"><span>На гостя</span><span>' + money(c.total / c.guests) + '</span></div>' +
           '<div class="bq-prepay">Предоплата ' + (cfg.prepayPercent || 30) + '% — <b>' + money(c.prepay) + '</b><br>' +
             '<span>закрепляет дату. Оплата через Kaspi после звонка менеджера, остаток — в день праздника.</span></div>' +
+          '<label class="consent"><input type="checkbox" id="bqConsent"' + (pick.consent ? ' checked' : '') + '> <span>Согласен(на) на обработку персональных данных. ' +
+            '<a href="' + pageUrl('privacy', venue.id) + '" target="_blank" rel="noopener">Как мы их храним</a></span></label>' +
+          '<div class="hp-field" aria-hidden="true"><label for="bqWebsite">Сайт</label><input type="text" id="bqWebsite" name="website" tabindex="-1" autocomplete="off"></div>' +
           '<div class="form-error" id="bqError"></div>' +
           '<button class="btn btn-coral" type="button" id="bqSend">Отправить заявку</button>' +
           '<p class="bq-small">Это предварительный расчёт. Менеджер перезвонит, уточнит меню и пришлёт счёт.</p>' +
         '</div>';
       document.getElementById('bqSend').onclick = send;
+      document.getElementById('bqConsent').onchange = function () {
+        pick.consent = this.checked;
+        if (this.checked) document.getElementById('bqError').textContent = '';
+      };
     }
 
     function update() { renderChoices(); renderSum(); }
@@ -153,6 +160,7 @@
       if (c.guests > cfg.maxGuests) { err.textContent = 'Больше ' + cfg.maxGuests + ' гостей — позвоните нам, обсудим.'; return; }
       if (name.length < 2) { err.textContent = 'Введите имя'; document.getElementById('bqName').focus(); return; }
       if (onlyDigits(phone).length < 10) { err.textContent = 'Введите телефон полностью'; document.getElementById('bqPhone').focus(); return; }
+      if (!document.getElementById('bqConsent').checked) { err.textContent = 'Отметьте согласие на обработку персональных данных'; return; }
 
       var hall = byId(cfg.halls, pick.hall);
       var company = document.getElementById('bqCompany').value.trim();
@@ -162,6 +170,7 @@
         guests: c.guests, name: name, phone: phone,
         note: document.getElementById('bqNote').value.trim(),
         event: 'Банкет: ' + pick.format,
+        channel: ORYN_CHANNEL, consentAt: new Date().toISOString(),
         deposit: c.prepay, depositStatus: 'required',
         banquet: {
           format: pick.format, company: company || null, hall: hall.name,
@@ -171,14 +180,16 @@
       };
       var btn = document.getElementById('bqSend');
       btn.disabled = true; btn.textContent = 'Отправляем…';
-      OrynStore.create(booking).then(function (saved) {
+      /* Бот заполнил невидимое поле: показываем обычный ответ, но заявку не сохраняем */
+      var isBot = !!document.getElementById('bqWebsite').value;
+      (isBot ? Promise.resolve({ id: 'x' }) : OrynStore.create(booking)).then(function (saved) {
         document.getElementById('bqSum').innerHTML =
           '<div class="bq-sum-in"><div class="tick">&#127881;</div><div class="bq-sum-title">Заявка отправлена</div>' +
           '<p>Менеджер перезвонит в течение часа в рабочее время, уточнит меню и пришлёт счёт на предоплату ' + money(c.prepay) + ' в Kaspi.</p>' +
           '<a class="btn" href="' + siteUrl('booking', { id: venue.id, b: saved.id }) + '">Страница заявки</a></div>';
-      }).catch(function () {
+      }).catch(function (e) {
         btn.disabled = false; btn.textContent = 'Отправить заявку';
-        err.textContent = 'Не получилось отправить. Попробуйте ещё раз или позвоните нам.';
+        err.textContent = bookingErrorText(e, venue);
       });
     }
 

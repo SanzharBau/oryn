@@ -33,7 +33,10 @@
         <div class="owner-title" id="ownerTitle"></div>
         <div class="owner-sub" id="ownerSub"></div>
       </div>
-      <a class="btn btn-coral" id="hostessLink" href="hostess.html">Экран хостес — брони сегодня</a>
+      <div class="owner-head-btns">
+        <a class="btn btn-ghost" id="reportsLink" href="reports.html">Отчёт по броням, ссылки и QR</a>
+        <a class="btn btn-coral" id="hostessLink" href="hostess.html">Экран хостес — брони сегодня</a>
+      </div>
     </div>
 
     <!-- Вкладки кабинета. Кнопки рисует owner-analytics.js. -->
@@ -125,6 +128,7 @@
 
     var venue = initVenuePage('owner');
     document.getElementById('hostessLink').href = pageUrl('hostess', venue.id);
+    document.getElementById('reportsLink').href = pageUrl('reports', venue.id);
 
     document.getElementById('ownerTitle').textContent = 'Отчёт за период';
     document.getElementById('ownerSub').textContent =
