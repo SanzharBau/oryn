@@ -134,6 +134,7 @@
   <footer id="siteFooter"></footer>
 
   <script src="venues.js"></script>
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
   <script src="config.js"></script>
   <script src="bookings-store.js"></script>
@@ -725,6 +726,7 @@
           html += '<div class="fp-sub">Свободно сейчас на плане</div><div class="fp-alt">' +
             best.map(function (x) { return '<button type="button" class="fp-chip" data-pick="' + esc(x.id) + '">' + esc(x.id) + ' · ' + esc(x.view) + '</button>'; }).join('') + '</div>';
         }
+        html += waitlistHtml();
         html += '<button class="btn btn-ghost" type="button" id="fpAnyTable">Забронировать без выбора стола</button>';
         panel.innerHTML = html;
         bindPanel();
@@ -773,9 +775,18 @@
             sim.map(function (x) { return '<button type="button" class="fp-chip" data-pick="' + esc(x.id) + '">' + esc(x.id) + ' · ' + esc(x.view) + '</button>'; }).join('') + '</div>';
         }
       }
+      if (st.cls !== 'free') html += waitlistHtml();
       html += '<button class="btn btn-ghost fp-any" type="button" id="fpAnyTable">Без выбора стола</button>';
       panel.innerHTML = html;
       bindPanel();
+    }
+
+    /* Свободных столов на это время нет — предлагаем лист ожидания */
+    function waitlistHtml() {
+      if (state.guests > MAX_TABLE || availableCount(state.date, state.time) > 0) return '';
+      return '<div class="wl-box"><b>' + tr('wl.title') + '</b>' +
+        '<p>' + tr('wl.text') + '</p>' +
+        '<button class="btn" type="button" id="fpWaitlist">' + tr('wl.btn') + '</button></div>';
     }
 
     function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
@@ -785,7 +796,9 @@
       var b1 = document.getElementById('fpBook');
       if (b1) b1.addEventListener('click', function () { openBooking(state.selected, preset(bookingTime())); });
       var b2 = document.getElementById('fpBookSoon');
-      if (b2) b2.addEventListener('click', function () { openBooking(state.selected, preset(bookingTime(state.selected.minutes))); });
+      if (b2) b2.addEventListener('click', function () { openBooking(state.selected, preset(bookingTime(live(state.selected).minutes))); });
+      var wl = document.getElementById('fpWaitlist');
+      if (wl) wl.addEventListener('click', function () { openWaitlist(preset(bookingTime())); });
       var b3 = document.getElementById('fpAnyTable');
       if (b3) b3.addEventListener('click', function () { openBooking(null, preset(bookingTime())); });
       panel.querySelectorAll('[data-time]').forEach(function (b) {

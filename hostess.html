@@ -46,6 +46,7 @@
     <div class="hs-dates" id="hsDates"></div>
     <div class="hs-kpis" id="hsKpis"></div>
     <div class="hs-actions">
+      <a class="btn btn-ghost" id="hsGuestsLink" href="guests.html">База гостей</a>
       <button class="btn btn-ghost" type="button" id="hsWalkin">Гости без брони</button>
       <button class="btn btn-coral" type="button" id="hsAdd">+ Бронь по телефону</button>
     </div>
@@ -133,12 +134,14 @@
     document.getElementById('hsVenue').textContent = venue.name;
     document.getElementById('hsBack').href = pageUrl('owner', venue.id);
     document.getElementById('hsSiteLink').href = pageUrl('venue', venue.id) + '#hallBand';
+    document.getElementById('hsGuestsLink').href = pageUrl('guests', venue.id);
 
     var VISIT = 105;          // средняя длительность визита, минут (как на карте гостя)
     var LATE  = 10;           // через сколько минут после времени брони гость «опаздывает»
     var SOON  = 120;          // за сколько минут до брони стол показываем как «ждёт гостей»
 
     var STATUS = {
+      'waitlist':  { text: 'Лист ожидания', cls: 'wait' },
       'new':       { text: 'Новая заявка', cls: 'new' },
       'confirmed': { text: 'Подтверждена', cls: 'ok' },
       'seated':    { text: 'В зале',       cls: 'in' },
@@ -148,7 +151,7 @@
     };
     var SOURCE = { site: 'сайт', phone: 'звонок', whatsapp: 'WhatsApp', instagram: 'Instagram', walkin: 'без брони' };
 
-    var state = { date: todayISO(), filter: 'all', table: null, list: [], seen: null, feedback: {} };
+    var state = { date: todayISO(), filter: 'all', table: null, list: [], seen: null, feedback: {}, guests: {} };
 
     function toMin(t) { var p = String(t).split(':'); return Number(p[0]) * 60 + Number(p[1]); }
     function nowMin() { var d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
@@ -189,6 +192,25 @@
         'Оцените, пожалуйста, вечер, это 5 секунд: ' + siteUrl('review', { id: venue.id, b: b.id });
       return waUrl(b.phone, text);
     }
+    /* Кто этот гость: какой визит, теги, скоро ли день рождения — из базы гостей */
+    function guestBadge(b) {
+      var g = state.guests[OrynStore.phoneKey(b.phone)];
+      if (!g || b.source === 'walkin') return '';
+      var prev = g.bookings.filter(function (x) { return (x.status === 'done' || x.status === 'seated') && x.id !== b.id && x.date <= b.date; }).length;
+      var bits = [prev ? (prev + 1) + '-й визит' : 'первый визит'];
+      var bd = g.birthday ? (function () {
+        var p = g.birthday.split('-'), d = new Date(b.date.slice(0, 4), Number(p[1]) - 1, Number(p[2]));
+        var bdt = new Date(b.date.slice(0, 4), Number(b.date.slice(5, 7)) - 1, Number(b.date.slice(8, 10)));
+        return Math.round((d - bdt) / 86400000);
+      })() : null;
+      if (bd !== null && bd >= -3 && bd <= 7) bits.push('🎂 ' + (bd === 0 ? 'день рождения сегодня' : bd > 0 ? 'ДР через ' + bd + ' дн.' : 'ДР был ' + (-bd) + ' дн. назад'));
+      var tags = g.tags.map(function (t) { return '<i class="' + (t === 'VIP' ? 'vip' : /Аллерг|глютен/i.test(t) ? 'warn' : '') + '">' + esc(t) + '</i>'; }).join('');
+      if (g.noShows) tags += '<i class="bad">не пришёл ×' + g.noShows + '</i>';
+      return '<div class="hs-guest"><a href="' + pageUrl('guests', venue.id) + '#' + g.key + '">' + bits.join(' · ') + '</a>' +
+             (tags ? '<span class="gb-tags">' + tags + '</span>' : '') +
+             (g.notes ? '<div class="hs-gnote">' + esc(g.notes) + '</div>' : '') + '</div>';
+    }
+
     function depositOverdue(b) {
       return b.depositStatus === 'required' && b.depositDue && new Date(b.depositDue).getTime() < Date.now();
     }
@@ -224,6 +246,7 @@
             var before = state.seen[b.id];
             if (before && before !== 'cancelled' && b.status === 'cancelled' && b.guestReply === 'cancelled') {
               alarm('Гость отменил бронь: ' + b.name + ', ' + b.time + (b.tableId ? ', стол ' + b.tableId + ' свободен' : ''));
+              setTimeout(function () { waitlistHint(b); }, 6500);
             }
           });
           /* Низкая оценка после визита */
@@ -237,6 +260,10 @@
         state.seen = {};
         list.forEach(function (b) { state.seen[b.id] = b.status; });
         state.feedback = feedback;
+        return OrynStore.guestBook(venue.id).catch(function () { return []; });
+      }).then(function (guests) {
+        state.guests = {};
+        (guests || []).forEach(function (g) { state.guests[g.key] = g; });
         state.list = list.sort(function (a, b) { return a.time < b.time ? -1 : a.time > b.time ? 1 : 0; });
         render();
       }).catch(function (e) {
@@ -293,7 +320,8 @@
     function setDate(d) { state.date = d; state.seen = null; state.table = null; renderDates(); load(); }
 
     function renderKpis() {
-      var active = state.list.filter(function (b) { return b.status !== 'cancelled'; });
+      var active = state.list.filter(function (b) { return b.status !== 'cancelled' && b.status !== 'waitlist'; });
+      var wl = state.list.filter(function (b) { return b.status === 'waitlist'; });
       var guests = active.reduce(function (s, b) { return s + (b.status === 'no_show' ? 0 : b.guests); }, 0);
       var seated = state.list.filter(function (b) { return b.status === 'seated'; });
       var waiting = state.list.filter(function (b) { return (b.status === 'new' || b.status === 'confirmed') && !isLate(b); });
@@ -305,6 +333,7 @@
         ['Ожидаем', waiting.length]
       ];
       if (late.length) k.push(['Опаздывают', late.length, 'warn']);
+      if (wl.length) k.push(['Лист ожидания', wl.length]);
       if (fresh.length) k.push(['Не подтверждены', fresh.length, 'new']);
       var unpaid = state.list.filter(function (b) { return b.deposit && (b.depositStatus === 'required' || b.depositStatus === 'invoiced') && b.status !== 'cancelled'; });
       if (unpaid.length) k.push(['Ждут депозит', money(unpaid.reduce(function (s, b) { return s + b.deposit; }, 0)), 'warn']);
@@ -368,6 +397,7 @@
       { id: 'new',    text: 'Новые',      test: function (b) { return b.status === 'new'; } },
       { id: 'wait',   text: 'Ожидаем',    test: function (b) { return b.status === 'new' || b.status === 'confirmed'; } },
       { id: 'in',     text: 'В зале',     test: function (b) { return b.status === 'seated'; } },
+      { id: 'wl',     text: 'Лист ожидания', test: function (b) { return b.status === 'waitlist'; } },
       { id: 'pay',    text: 'Ждут оплату', test: function (b) { return b.deposit && (b.depositStatus === 'required' || b.depositStatus === 'invoiced') && b.status !== 'cancelled'; } },
       { id: 'banq',   text: 'Банкеты',    test: function (b) { return b.kind === 'banquet' && b.status !== 'cancelled'; } },
       { id: 'closed', text: 'Закрытые',   test: function (b) { return ['done', 'no_show', 'cancelled'].indexOf(b.status) !== -1; } }
@@ -387,6 +417,11 @@
 
     function actionsFor(b) {
       var a = [];
+      if (b.status === 'waitlist') {
+        a.push(['offer', 'Стол освободился — написать гостю', 'btn']);
+        a.push(['cancelled', 'Убрать из списка', 'btn btn-ghost']);
+        return a;
+      }
       if (b.status === 'new')       a.push(['confirmed', 'Подтвердить', 'btn']);
       if (b.status === 'new' || b.status === 'confirmed') {
         if (isToday()) a.push(['seated', 'Пришли', b.status === 'confirmed' ? 'btn' : 'btn btn-ghost']);
@@ -436,6 +471,7 @@
         if (b.guestReply === 'cancelled') extra += ' <span class="hs-pill bad">отменил сам</span>';
         if (fb) extra += ' <span class="hs-pill star' + (fb.score <= 3 ? ' low' : '') + '">★ ' + fb.score + '</span>';
         if (b.kind === 'banquet') extra = ' <span class="hs-pill bq">Банкет</span>' + extra;
+        var guestLine = guestBadge(b);
         var depOpen = b.deposit && (b.depositStatus === 'required' || b.depositStatus === 'invoiced') && b.status !== 'cancelled';
         if (b.deposit && b.depositStatus === 'paid') extra += ' <span class="hs-pill dep paid">депозит ' + money(b.deposit) + ' оплачен</span>';
         else if (depOpen) extra += ' <span class="hs-pill dep' + (depositOverdue(b) ? ' over' : '') + '">' +
@@ -461,7 +497,7 @@
               ' <span class="hs-pill ' + (late ? 'late' : st.cls) + '">' +
                 (late ? 'Опаздывают ' + lateMin(b) + ' мин' : b.status === 'seated' ? 'В зале ' + satMin(b) + ' мин' : st.text) +
               '</span>' + extra + '</div>' +
-            '<div class="hs-meta">' + meta.join(' · ') + '</div>' +
+            '<div class="hs-meta">' + meta.join(' · ') + '</div>' + guestLine +
             (b.note ? '<div class="hs-note">' + esc(b.note) + '</div>' : '') +
             (b.banquet ? '<div class="hs-banquet">' + esc(b.banquet.format || '') + (b.banquet.company ? ' · ' + esc(b.banquet.company) : '') +
               ' · ' + esc(b.banquet.hall || '') + ' · ' + esc(b.banquet.packageName || '') + ' ' + money(b.banquet.pricePerGuest) + '/гость' +
@@ -504,7 +540,34 @@
       render();
       OrynStore.update(id, patch).catch(function (e) { toast('Не сохранилось: ' + e.message); load(); });
     }
+    /* Лист ожидания: стол освободился — пишем гостю и переводим в заявку */
+    function offerTable(id) {
+      var b = state.list.filter(function (x) { return x.id === id; })[0];
+      if (!b) return;
+      if (!b.tableId) { toast('Сначала выберите стол в карточке гостя'); return; }
+      var text = b.name + ', здравствуйте! Это ' + venue.name + '. Освободился стол ' + b.tableId + ' на ' +
+        dayText(b.date) + ' в ' + b.time + ' для ' + b.guests + ' ' + guestWord(b.guests) + '. ' +
+        'Подтвердите, пожалуйста, по ссылке, и стол ваш: ' + siteUrl('booking', { id: venue.id, b: b.id });
+      window.open(waUrl(b.phone, text), '_blank');
+      change(id, { status: 'new', remindedAt: new Date().toISOString() });
+    }
+
+    /* Бронь отменили или не пришли — есть ли кто-то в листе ожидания на это время */
+    function waitlistHint(freed) {
+      var m = toMin(freed.time);
+      var w = state.list.filter(function (b) {
+        return b.status === 'waitlist' && b.date === freed.date && Math.abs(toMin(b.time) - m) <= 60;
+      })[0];
+      if (w) alarm('Стол ' + (freed.tableId || '') + ' свободен. В листе ожидания ' + w.name + ' (' + w.guests + ' ' +
+        guestWord(w.guests) + ', ' + w.time + ') — предложите стол.');
+    }
+
     function setStatus(id, status) {
+      if (status === 'offer') { offerTable(id); return; }
+      if (status === 'cancelled' || status === 'no_show') {
+        var freed = state.list.filter(function (x) { return x.id === id; })[0];
+        if (freed && freed.status !== 'waitlist') setTimeout(function () { waitlistHint(freed); }, 300);
+      }
       if (status.indexOf('dep:') === 0) {   // кнопки депозита
         var ds = status.slice(4), p = { depositStatus: ds };
         if (ds === 'paid') p.depositPaidAt = new Date().toISOString();
@@ -627,6 +690,7 @@
     if (!OrynStore.live) {
       document.getElementById('hsDemo').hidden = false;
       OrynStore.seedDemo(venue, todayISO());
+      OrynStore.seedHistory(venue);
     }
     if (OrynStore.signedIn()) start(); else showLogin();
   </script>
