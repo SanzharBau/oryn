@@ -3493,7 +3493,9 @@ body.has-cart .action-bar { display: none; }
 .pre-card.pre-pay .kds-order-head { background: #FFF4DE; }
 .pre-card.pre-refund { border-color: #C0392B; }
 .pre-card.pre-refund .kds-order-head { background: #FBEAEA; }
-.pre-sum { font-size: 26px; }
+.pre-sum { font-size: 26px; white-space: nowrap; }
+.pre-pay .pre-big, .pre-refund .pre-big { flex-direction: column; align-items: flex-start; gap: 0; }
+.pre-pay .pre-meta, .pre-refund .pre-meta { margin-top: 6px; line-height: 1.5; }
 .pre-sum.bad { color: #C0392B; }
 .pre-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; flex-shrink: 0; }
 .pre-cancel { padding: 6px; background: transparent; border: 0; color: var(--muted); font-family: var(--sans); font-size: 12.5px; text-decoration: underline; cursor: pointer; }
