@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Отчёт по броням</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Jost:wght@300;400;500&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="kds-body hs-body">
+
+  <!-- ==========================================================================
+       ОТЧЁТ ПО БРОНЯМ · ССЫЛКИ И QR · ЖУРНАЛ ДЕЙСТВИЙ
+       --------------------------------------------------------------------------
+       reports.html?id=circus — страница владелца и управляющего.
+
+       1. Отчёт — считается из настоящих броней (bookings-store.js), а не из
+          демо-цифр кабинета: сколько броней и гостей, сколько не пришло,
+          какой канал приводит гостей, в какие дни и часы зал полный или пустой.
+       2. Ссылки и QR — готовые ссылки для Instagram, 2ГИС, Google и QR-коды
+          на стол и на вход. В каждой ссылке метка источника (&src=…), по ней
+          отчёт понимает, откуда пришла бронь.
+       3. Журнал действий — кто и когда менял брони, депозиты и карточки
+          гостей, кто выгружал базу. Видят только владелец и управляющий.
+       ========================================================================== -->
+
+  <header class="kds-head">
+    <a class="kds-back" id="rpBack" href="owner.html">&larr; Кабинет</a>
+    <div class="kds-title">
+      <b>Отчёт по броням</b>
+      <span id="rpVenue"></span>
+    </div>
+    <div class="kds-clock">
+      <b id="rpCount">—</b>
+      <span id="rpMode"></span>
+    </div>
+  </header>
+
+  <div class="hs-demo" id="rpDemo" hidden>
+    <b>Демо-режим.</b> Отчёт собран из выдуманных броней этого браузера — чтобы показать, как он выглядит через пару месяцев работы.
+  </div>
+
+  <main class="wrap rp">
+    <div class="rp-tabs" id="rpTabs"></div>
+    <div id="rpPane"></div>
+  </main>
+
+  <div class="overlay" id="rpLogin">
+    <div class="modal">
+      <div class="modal-body">
+        <h2>Вход для сотрудников</h2>
+        <div class="field"><label for="rpEmail">Почта</label><input type="email" id="rpEmail" autocomplete="username"></div>
+        <div class="field"><label for="rpPass">Пароль</label><input type="password" id="rpPass" autocomplete="current-password"></div>
+        <div class="form-error" id="rpLoginError"></div>
+        <button class="btn" type="button" id="rpLoginBtn">Войти</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="hs-toast" id="rpToast" role="status" aria-live="polite"></div>
+
+  <script src="venues.js"></script>
+  <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="bookings-store.js"></script>
+  <script src="vendor/qrcode.js"></script>
+  <script>
+    var venue = getVenue();
+    document.title = 'Отчёт по броням — ' + venue.name;
+    document.getElementById('rpVenue').textContent = venue.name;
+    document.getElementById('rpBack').href = pageUrl('owner', venue.id);
+
+    var TABS = [['report', 'Отчёт'], ['links', 'Ссылки и QR'], ['log', 'Журнал действий']];
+    var PERIODS = [[7, '7 дней'], [30, '30 дней'], [90, '90 дней']];
+    var state = { tab: (location.hash || '#report').slice(1), days: 30, bookings: [], feedback: [], log: null, role: 'hostess' };
+    if (!TABS.some(function (t) { return t[0] === state.tab; })) state.tab = 'report';
+
+    var toastTimer;
+    function toast(text) {
+      var el = document.getElementById('rpToast');
+      el.textContent = text; el.classList.add('show');
+      clearTimeout(toastTimer); toastTimer = setTimeout(function () { el.classList.remove('show'); }, 5000);
+    }
+    function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+    function daysAgo(n) { var d = new Date(); d.setDate(d.getDate() - n); return iso(d); }
+    function pct(a, b) { return b ? Math.round(a / b * 100) : 0; }
+    function weekday(date) { var p = date.split('-'); return (new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getDay() + 6) % 7; }   // 0 — пн
+
+    function renderTabs() {
+      var host = document.getElementById('rpTabs');
+      host.innerHTML = TABS.map(function (t) {
+        return '<button type="button" class="fp-chip' + (t[0] === state.tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
+      }).join('');
+      host.querySelectorAll('[data-tab]').forEach(function (b) {
+        b.onclick = function () { state.tab = b.getAttribute('data-tab'); history.replaceState(null, '', '#' + state.tab); render(); };
+      });
+    }
+
+
+    /* ======================== 1. ОТЧЁТ ======================== */
+
+    /* Откуда бронь: для заявок с сайта — метка канала, для остальных — как её завела хостес */
+    function origin(b) {
+      if (b.source === 'site') return channelName(b.channel || 'direct');
+      return { phone: 'Звонок', walkin: 'Без брони', whatsapp: 'WhatsApp', instagram: 'Instagram' }[b.source] || 'Другое';
+    }
+
+    function compute() {
+      var from = daysAgo(state.days - 1), to = iso(new Date());
+      var all = state.bookings.filter(function (b) { return b.date >= from && b.date <= to; });
+      var real = all.filter(function (b) { return b.status !== 'waitlist'; });
+      var came = real.filter(function (b) { return b.status === 'done' || b.status === 'seated'; });
+      var noShow = real.filter(function (b) { return b.status === 'no_show'; });
+      var cancelled = real.filter(function (b) { return b.status === 'cancelled'; });
+      var upcoming = real.filter(function (b) { return b.status === 'new' || b.status === 'confirmed'; });
+      var waitlist = all.filter(function (b) { return b.status === 'waitlist'; });
+      var finished = came.length + noShow.length;
+
+      /* Повторные гости: у гостя (по телефону) до этого визита уже был визит */
+      var firstVisit = {};
+      state.bookings.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).forEach(function (b) {
+        var k = OrynStore.phoneKey(b.phone);
+        if (k && (b.status === 'done' || b.status === 'seated') && !firstVisit[k]) firstVisit[k] = b.date + b.time;
+      });
+      var repeat = came.filter(function (b) {
+        var k = OrynStore.phoneKey(b.phone);
+        return k && firstVisit[k] && firstVisit[k] < b.date + b.time;
+      });
+
+      var byOrigin = {};
+      real.forEach(function (b) {
+        var o = origin(b), x = byOrigin[o] || (byOrigin[o] = { name: o, total: 0, came: 0, noShow: 0, guests: 0 });
+        x.total++;
+        if (b.status === 'done' || b.status === 'seated') { x.came++; x.guests += b.guests; }
+        if (b.status === 'no_show') x.noShow++;
+      });
+
+      var heat = {}, heatMax = 0;
+      came.concat(upcoming).forEach(function (b) {
+        var key = weekday(b.date) + ':' + b.time.slice(0, 2);
+        heat[key] = (heat[key] || 0) + b.guests;
+        if (heat[key] > heatMax) heatMax = heat[key];
+      });
+
+      var ids = {};
+      real.forEach(function (b) { ids[b.id] = true; });
+      var scores = state.feedback.filter(function (f) { return ids[f.bookingId]; }).map(function (f) { return f.score; });
+      var paid = real.filter(function (b) { return b.depositStatus === 'paid'; });
+
+      return {
+        from: from, to: to, all: all, real: real, came: came, noShow: noShow, cancelled: cancelled, upcoming: upcoming,
+        waitlist: waitlist, finished: finished, repeat: repeat,
+        guests: came.reduce(function (s, b) { return s + b.guests; }, 0),
+        origins: Object.keys(byOrigin).map(function (k) { return byOrigin[k]; }).sort(function (a, b) { return b.total - a.total; }),
+        heat: heat, heatMax: heatMax,
+        score: scores.length ? Math.round(scores.reduce(function (a, b) { return a + b; }, 0) / scores.length * 10) / 10 : null,
+        scoreCount: scores.length, lowScores: scores.filter(function (s) { return s <= 3; }).length,
+        depositSum: paid.reduce(function (s, b) { return s + (b.deposit || 0); }, 0), depositCount: paid.length
+      };
+    }
+
+    /* Подсказки: что из цифр следует */
+    function insights(r) {
+      var tips = [];
+      var nsRate = pct(r.noShow.length, r.finished);
+      if (r.finished >= 10 && nsRate >= 8) {
+        var worst = r.origins.filter(function (o) { return o.came + o.noShow >= 5; })
+          .sort(function (a, b) { return b.noShow / (b.came + b.noShow) - a.noShow / (a.came + a.noShow); })[0];
+        tips.push('Не приходит ' + nsRate + '% броней' + (worst && worst.noShow ? '. Чаще всего — «' + worst.name + '» (' + pct(worst.noShow, worst.came + worst.noShow) + '%)' : '') +
+          '. Помогают напоминание в WhatsApp за 3 часа и депозит на вечер пятницы и субботы.');
+      }
+      if (r.waitlist.length) {
+        var slots = {};
+        r.waitlist.forEach(function (b) { var k = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'][weekday(b.date)] + ' ' + b.time.slice(0, 2) + ':00'; slots[k] = (slots[k] || 0) + 1; });
+        var top = Object.keys(slots).sort(function (a, b) { return slots[b] - slots[a]; })[0];
+        tips.push('В лист ожидания встали ' + r.waitlist.length + ' ' + plural(r.waitlist.length, 'раз', 'раза', 'раз') + ' — это гости, которым не хватило стола' +
+          (top ? ' (чаще всего ' + top + ')' : '') + '. На это время можно ставить депозит и держать бронь не дольше 15 минут.');
+      }
+      var quiet = [];
+      [0, 1, 2, 3].forEach(function (d) {
+        var lunch = 0;
+        ['12', '13', '14', '15', '16'].forEach(function (h) { lunch += r.heat[d + ':' + h] || 0; });
+        if (r.heatMax && lunch <= r.heatMax * 0.5) quiet.push(['пн', 'вт', 'ср', 'чт'][d]);
+      });
+      if (quiet.length >= 2 && r.came.length >= 10) {
+        tips.push('Днём в ' + quiet.join(', ') + ' зал почти пустой. Поставьте на эти часы акцию для брони через сайт' +
+          (venue.offers && venue.offers.length ? ' (сейчас действует: ' + venue.offers[0].label + ')' : '') + '.');
+      }
+      var site = r.origins.filter(function (o) { return ['Звонок', 'Без брони'].indexOf(o.name) === -1; });
+      if (site.length && site[0].total >= 5) tips.push('Больше всего онлайн-броней даёт «' + site[0].name + '» — ' + site[0].total + '. Ссылки с метками для остальных каналов — на вкладке «Ссылки и QR».');
+      if (r.lowScores) tips.push('Низких оценок (1–3) за период: ' + r.lowScores + '. Они ушли менеджеру, а не в 2ГИС — перезвоните этим гостям.');
+      return tips;
+    }
+
+    function plural(n, one, few, many) {
+      var l = n % 10, t = n % 100;
+      if (t >= 11 && t <= 14) return many;
+      if (l === 1) return one;
+      if (l >= 2 && l <= 4) return few;
+      return many;
+    }
+
+    function renderReport() {
+      var r = compute(), host = document.getElementById('rpPane');
+      document.getElementById('rpCount').textContent = r.real.length;
+      document.getElementById('rpMode').textContent = 'броней за ' + state.days + ' дн.';
+      var maxO = r.origins.length ? r.origins[0].total : 1;
+      var hours = [];
+      for (var h = 12; h <= 23; h++) hours.push(String(h).padStart(2, '0'));
+      var tips = insights(r);
+
+      host.innerHTML =
+        '<div class="rp-period">' + PERIODS.map(function (p) {
+          return '<button type="button" class="fp-chip' + (p[0] === state.days ? ' on' : '') + '" data-days="' + p[0] + '">' + p[1] + '</button>';
+        }).join('') +
+        '<span class="rp-note" style="margin:0 8px">' + esc(prettyDate(r.from)) + ' — ' + esc(prettyDate(r.to)) + '</span>' +
+        (state.role === 'owner' || state.role === 'manager' ? '<button type="button" class="btn btn-ghost btn-small" id="rpExport" style="margin-left:auto">Выгрузить в файл</button>' : '') +
+        '</div>' +
+
+        '<div class="rp-kpis">' + [
+          ['Броней', r.real.length, 'из них впереди: ' + r.upcoming.length],
+          ['Гостей пришло', r.guests, r.came.length ? 'в среднем ' + (Math.round(r.guests / r.came.length * 10) / 10) + ' за столом' : ''],
+          ['Не пришли', pct(r.noShow.length, r.finished) + '%', r.noShow.length + ' из ' + r.finished + ' броней', pct(r.noShow.length, r.finished) >= 10 ? 'bad' : ''],
+          ['Отменили', pct(r.cancelled.length, r.real.length) + '%', r.cancelled.length + ' ' + plural(r.cancelled.length, 'бронь', 'брони', 'броней')],
+          ['Вернулись повторно', pct(r.repeat.length, r.came.length) + '%', r.repeat.length + ' из ' + r.came.length + ' визитов', 'good'],
+          ['Лист ожидания', r.waitlist.length, 'гостям не хватило стола'],
+          ['Депозитов оплачено', money(r.depositSum), r.depositCount + ' ' + plural(r.depositCount, 'бронь', 'брони', 'броней')],
+          ['Оценка гостей', r.score ? '★ ' + r.score : '—', r.scoreCount ? r.scoreCount + ' ' + plural(r.scoreCount, 'оценка', 'оценки', 'оценок') + ', низких: ' + r.lowScores : 'оценок пока нет']
+        ].map(function (k) {
+          return '<div class="rp-kpi' + (k[3] ? ' ' + k[3] : '') + '"><span>' + k[0] + '</span><b>' + esc(k[1]) + '</b><small>' + esc(k[2]) + '</small></div>';
+        }).join('') + '</div>' +
+
+        '<div class="rp-grid">' +
+          '<section class="rp-block"><h2 class="kds-col-title">Откуда приходят гости</h2>' +
+            (r.origins.length ? r.origins.map(function (o) {
+              var done = o.came + o.noShow;
+              return '<div class="rp-bar"><span>' + esc(o.name) + '</span><span class="track"><span class="fill" style="width:' + Math.max(3, Math.round(o.total / maxO * 100)) + '%"></span></span>' +
+                '<span class="num"><b>' + o.total + '</b> · ' + pct(o.total, r.real.length) + '%' + (done >= 3 && o.noShow ? ' · не пришли ' + pct(o.noShow, done) + '%' : '') + '</span></div>';
+            }).join('') : '<p class="kds-empty">За этот период броней нет.</p>') +
+            '<p class="rp-note">Канал записывается, когда гость приходит по ссылке с меткой: Instagram, 2ГИС, QR на столе. Брони по телефону и гостей без брони отмечает хостес.</p>' +
+          '</section>' +
+
+          '<section class="rp-block"><h2 class="kds-col-title">Когда зал полный, а когда пустой</h2>' +
+            '<div class="rp-heat" style="--cols:' + hours.length + '">' +
+              '<span></span>' + hours.map(function (h) { return '<span>' + h + '</span>'; }).join('') +
+              ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(function (d, i) {
+                return '<span>' + d + '</span>' + hours.map(function (h) {
+                  var v = r.heat[i + ':' + h] || 0, a = r.heatMax ? v / r.heatMax : 0;
+                  return '<span class="cell' + (a > 0.55 ? ' hot' : '') + '" style="--a:' + (v ? (0.12 + a * 0.88).toFixed(2) : 0.04) + '" title="' + d + ' ' + h + ':00 — ' + v + ' гостей">' + (v || '') + '</span>';
+                }).join('');
+              }).join('') +
+            '</div>' +
+            '<p class="rp-note">Число в клетке — сколько гостей по броням пришлось на этот час за период. Чем темнее, тем плотнее.</p>' +
+          '</section>' +
+        '</div>' +
+
+        (tips.length ? '<section class="rp-block" style="margin-top:28px"><h2 class="kds-col-title">Что с этим делать</h2>' +
+          '<div class="brief-sec" style="margin-top:0"><ul>' + tips.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul></div></section>' : '');
+
+      host.querySelectorAll('[data-days]').forEach(function (b) {
+        b.onclick = function () { state.days = Number(b.getAttribute('data-days')); renderReport(); };
+      });
+      var ex = document.getElementById('rpExport');
+      if (ex) ex.onclick = function () { exportCsv(r); };
+    }
+
+    /* Выгрузка броней за период — без имён и телефонов: для бухгалтера и аналитики */
+    function exportCsv(r) {
+      var rows = [['Дата', 'Время', 'Гостей', 'Стол', 'Статус', 'Откуда', 'Депозит', 'Статус депозита', 'Акция', 'Тип']];
+      var ST = { 'new': 'заявка', confirmed: 'подтверждена', seated: 'в зале', done: 'были', no_show: 'не пришли', cancelled: 'отменена', waitlist: 'лист ожидания' };
+      r.all.forEach(function (b) {
+        rows.push([b.date, b.time, b.guests, b.tableId || '', ST[b.status] || b.status, origin(b), b.deposit || 0,
+                   b.depositStatus || 'none', b.offer || '', b.kind === 'banquet' ? 'банкет' : 'стол']);
+      });
+      var csv = '﻿' + rows.map(function (row) {
+        return row.map(function (v) {
+          v = String(v == null ? '' : v);
+          if (/^[=+\-@\t\r]/.test(v)) v = "'" + v;
+          return '"' + v.replace(/"/g, '""') + '"';
+        }).join(';');
+      }).join('\r\n');
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      a.download = 'broni-' + venue.id + '-' + r.from + '_' + r.to + '.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+      OrynStore.logAction(venue.id, 'report.export', { rows: r.all.length, days: state.days });
+      toast('Файл скачан: брони без имён и телефонов.');
+    }
+
+
+    /* ======================== 2. ССЫЛКИ И QR ======================== */
+    var LINKS = [
+      ['instagram', 'Instagram', 'В шапку профиля и в сторис «Забронировать».'],
+      ['2gis', '2ГИС', 'В карточку заведения: поле «Сайт» или «Онлайн-запись».'],
+      ['google', 'Google Карты', 'В профиль компании: ссылка «Забронировать».'],
+      ['whatsapp', 'WhatsApp', 'В ответ гостю, который спрашивает про стол.'],
+      ['telegram', 'Telegram', 'В канал заведения и в закреп.'],
+      ['qr-table', 'QR на стол', 'Тейбл-тент: «Забронируйте следующий визит». Гость уже сидит у вас, вернуть его дешевле всего.', true],
+      ['qr-door', 'QR на вход и на чек', 'На дверь, в меню навынос, на чек: бронь без звонка, когда вы закрыты.', true]
+    ];
+    function linkFor(src) { return siteUrl('venue', { id: venue.id, src: src }); }
+    function qrSvg(url) {
+      var qr = qrcode(0, 'M');
+      qr.addData(url);
+      qr.make();
+      return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+    }
+
+    function renderLinks() {
+      var host = document.getElementById('rpPane');
+      document.getElementById('rpCount').textContent = LINKS.length;
+      document.getElementById('rpMode').textContent = 'ссылок с метками';
+      host.innerHTML =
+        '<p class="rp-note" style="margin:0 0 18px;max-width:760px">У каждой ссылки своя метка. Когда гость бронирует по ней, отчёт записывает, откуда он пришёл. ' +
+        'Так видно, что на самом деле приводит гостей: Instagram, 2ГИС или QR на столе.</p>' +
+        '<div class="rp-links">' + LINKS.map(function (l) {
+          var url = linkFor(l[0]);
+          return '<div class="rp-link"><b>' + l[1] + '</b><small>' + l[2] + '</small>' +
+            (l[3] ? '<div class="qr" data-qr="' + l[0] + '">' + qrSvg(url) + '</div>' : '') +
+            '<input type="text" readonly value="' + esc(url) + '" aria-label="Ссылка: ' + l[1] + '">' +
+            '<div class="rp-link-btns"><button type="button" class="btn btn-small" data-copy="' + esc(url) + '">Скопировать</button>' +
+            '<button type="button" class="btn btn-ghost btn-small" data-dl="' + l[0] + '">Скачать QR</button></div></div>';
+        }).join('') + '</div>';
+
+      host.querySelectorAll('[data-copy]').forEach(function (b) {
+        b.onclick = function () {
+          var url = b.getAttribute('data-copy');
+          (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () { toast('Ссылка скопирована'); })
+            .catch(function () { var i = b.closest('.rp-link').querySelector('input'); i.focus(); i.select(); toast('Выделили ссылку — скопируйте её'); });
+        };
+      });
+      host.querySelectorAll('[data-dl]').forEach(function (b) {
+        b.onclick = function () {
+          var src = b.getAttribute('data-dl');
+          var svg = qrSvg(linkFor(src)).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ');
+          var a = document.createElement('a');
+          a.href = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+          a.download = 'qr-' + venue.id + '-' + src + '.svg';
+          document.body.appendChild(a); a.click(); a.remove();
+          toast('QR скачан. Файл SVG печатается в любом размере без потери качества.');
+        };
+      });
+    }
+
+
+    /* ======================== 3. ЖУРНАЛ ДЕЙСТВИЙ ======================== */
+    var ST_NAME = { 'new': 'Новая', confirmed: 'Подтверждена', seated: 'В зале', done: 'Ушли', no_show: 'Не пришли', cancelled: 'Отменена', waitlist: 'Лист ожидания' };
+    var DEP_NAME = { none: 'не нужен', required: 'ждём оплату', invoiced: 'счёт выставлен', paid: 'оплачен', refunded: 'возвращён' };
+
+    function logText(x) {
+      var d = x.details || {}, parts = [];
+      if (x.action === 'booking.create') {
+        return (d.source === 'site' ? 'Новая заявка с сайта' : d.source === 'walkin' ? 'Гости без брони' : 'Бронь добавлена сотрудником') +
+          ': ' + [d.date ? prettyDate(d.date) : '', d.time, d.guests ? d.guests + ' ' + guestWord(d.guests) : '', d.table ? 'стол ' + d.table : ''].filter(Boolean).join(', ');
+      }
+      if (x.action === 'booking.update') {
+        if (d.status) parts.push('статус: ' + (ST_NAME[d.status[0]] || d.status[0]) + ' → ' + (ST_NAME[d.status[1]] || d.status[1]));
+        if (d.table) parts.push('стол: ' + (d.table[0] || 'нет') + ' → ' + (d.table[1] || 'нет'));
+        if (d.deposit) parts.push('депозит: ' + (DEP_NAME[d.deposit[0]] || d.deposit[0]) + ' → ' + (DEP_NAME[d.deposit[1]] || d.deposit[1]));
+        if (d.deposit_sum) parts.push('сумма депозита: ' + money(d.deposit_sum[0]) + ' → ' + money(d.deposit_sum[1]));
+        if (d.guests) parts.push('гостей: ' + d.guests[0] + ' → ' + d.guests[1]);
+        if (d.when) parts.push('время: ' + d.when[0] + ' → ' + d.when[1]);
+        if (d.contact_changed) parts.push('изменены имя или телефон');
+        return 'Бронь изменена — ' + (parts.join('; ') || 'без подробностей');
+      }
+      if (x.action === 'guest.save')    return 'Карточка гостя ···' + (d.phone_tail || '') + ' изменена';
+      if (x.action === 'guest.delete')  return 'Карточка гостя ···' + (d.phone_tail || '') + ' удалена';
+      if (x.action === 'guest.erase')   return 'Данные гостя ···' + (d.phone_tail || '') + ' удалены по просьбе гостя (броней: ' + (d.bookings || 0) + ')';
+      if (x.action === 'guests.export') return 'Выгрузка базы гостей в файл' + (d.rows ? ' (' + d.rows + ' строк)' : '');
+      if (x.action === 'report.export') return 'Выгрузка отчёта по броням' + (d.rows ? ' (' + d.rows + ' строк)' : '');
+      if (x.action === 'staff.login')   return 'Вход в систему';
+      if (x.action === 'staff.logout')  return 'Выход из системы';
+      if (x.action === 'retention.purge') return 'Плановая очистка: обезличено старых броней — ' + (d.bookings || 0);
+      return x.action;
+    }
+    function logWho(x) {
+      var d = x.details || {};
+      if (x.actorEmail && d.actor !== 'guest') return esc(x.actorEmail);
+      if (x.action === 'booking.create' || d.actor === 'guest') return '<span class="who-guest">гость</span>';
+      return '<span class="who-guest">система</span>';
+    }
+    function logWhen(at) {
+      var d = new Date(at);
+      return prettyDate(iso(d)) + ', ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    }
+
+    function renderLog() {
+      var host = document.getElementById('rpPane');
+      var safe = '<div class="rp-safe">' +
+        '<div><b>Гость видит только свою бронь</b>Чужие имена и телефоны с сайта получить нельзя: на карте зала виден лишь занятый стол.</div>' +
+        '<div><b>Каждое изменение записано</b>Кто подтвердил, пересадил, отметил депозит или выгрузил базу. Журнал нельзя исправить или стереть.</div>' +
+        '<div><b>Данные удаляются по просьбе гостя</b>В карточке гостя есть кнопка. Карты гостей мы не храним: оплата идёт в Kaspi.</div>' +
+        '</div>';
+      if (state.log === null) {
+        host.innerHTML = safe + '<p class="kds-empty">Загружаем журнал…</p>';
+        OrynStore.auditList(venue.id).then(function (l) { state.log = l; if (state.tab === 'log') renderLog(); })
+          .catch(function (e) { state.log = []; toast('Не получилось загрузить журнал: ' + e.message); if (state.tab === 'log') renderLog(); });
+        return;
+      }
+      document.getElementById('rpCount').textContent = state.log.length;
+      document.getElementById('rpMode').textContent = 'записей в журнале';
+      host.innerHTML = safe + (state.log.length
+        ? '<table class="rp-log"><thead><tr><th>Когда</th><th>Кто</th><th>Что сделал</th></tr></thead><tbody>' +
+          state.log.map(function (x) {
+            return '<tr><td>' + esc(logWhen(x.at)) + '</td><td>' + logWho(x) + '</td><td>' + esc(logText(x)) + '</td></tr>';
+          }).join('') + '</tbody></table>'
+        : '<p class="kds-empty">' + (OrynStore.live && state.role === 'hostess'
+            ? 'Журнал видят только владелец и управляющий.'
+            : 'Записей пока нет. Они появятся после первой брони или изменения.') + '</p>');
+    }
+
+
+    /* ======================== ЗАПУСК ======================== */
+    function render() {
+      renderTabs();
+      if (state.tab === 'links') renderLinks();
+      else if (state.tab === 'log') renderLog();
+      else renderReport();
+    }
+
+    function load() {
+      return OrynStore.myRole(venue.id).catch(function () { return 'hostess'; }).then(function (role) {
+        state.role = role;
+        return Promise.all([
+          OrynStore.listRange(venue.id, daysAgo(400), iso(new Date())),
+          OrynStore.feedbackFor(venue.id, null).catch(function () { return []; })
+        ]);
+      }).then(function (r) {
+        state.bookings = r[0]; state.feedback = r[1]; state.log = null;
+        render();
+      }).catch(function (e) {
+        if (/войти|Сессия/.test(e.message)) document.getElementById('rpLogin').classList.add('open');
+        else toast('Нет связи с базой: ' + e.message);
+      });
+    }
+
+    document.getElementById('rpLoginBtn').onclick = function () {
+      OrynStore.signIn(document.getElementById('rpEmail').value.trim(), document.getElementById('rpPass').value)
+        .then(function () { document.getElementById('rpPass').value = ''; document.getElementById('rpLogin').classList.remove('open'); load(); })
+        .catch(function (e) { document.getElementById('rpLoginError').textContent = e.message; });
+    };
+
+    if (!OrynStore.live) {
+      document.getElementById('rpDemo').hidden = false;
+      OrynStore.seedDemo(venue, todayISO());
+      OrynStore.seedHistory(venue);
+    }
+    renderTabs();
+    if (OrynStore.signedIn()) load(); else document.getElementById('rpLogin').classList.add('open');
+  </script>
+</body>
+</html>

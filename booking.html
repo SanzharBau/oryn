@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Ваша бронь</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Jost:wght@300;400;500&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="gx-body">
+
+  <!-- ==========================================================================
+       ВАША БРОНЬ — страница по ссылке из напоминания в WhatsApp
+       --------------------------------------------------------------------------
+       booking.html?id=circus&b=<id брони>
+       Гость видит свою бронь и одним нажатием отвечает «Приду» или
+       «Отменить». Отмена сразу освобождает стол на карте и приходит
+       менеджеру в Telegram.
+       ========================================================================== -->
+
+  <main class="gx">
+    <div class="gx-brand" id="gxVenue"></div>
+    <div class="gx-card" id="gxCard">
+      <p class="gx-muted">Загружаем бронь…</p>
+    </div>
+    <p class="gx-foot">Бронь через <a href="index.html">Orын</a></p>
+  </main>
+
+  <script src="venues.js"></script>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="bookings-store.js"></script>
+  <script>
+    var venue = getVenue();
+    var bookingId = new URLSearchParams(location.search).get('b');
+    var card = document.getElementById('gxCard');
+    document.title = 'Ваша бронь — ' + venue.name;
+    document.getElementById('gxVenue').innerHTML =
+      '<b>' + esc(venue.name) + '</b><span>' + esc((venue.contacts && venue.contacts.address) || venue.location || '') + '</span>' + langSwitchHtml();
+
+    function details(b) {
+      var open = b.status === 'new' || b.status === 'confirmed';
+      return '<div class="gx-when">' + esc(prettyDate(b.date)) + ', ' + esc(b.time) + '</div>' +
+        '<div class="gx-meta">' + (b.kind === 'banquet' ? 'Банкет · ' : '') + b.guests + ' ' + guestWord(b.guests) +
+        (b.tableId ? ' · стол ' + esc(b.tableId) : '') + ' · на имя ' + esc(b.name) + '</div>' +
+        (b.banquet ? '<div class="gx-meta">' + esc(b.banquet.format || '') + ' · ' + esc(b.banquet.packageName || '') +
+                     ' · итого ' + money(b.banquet.total) + '</div>' : '') +
+        (b.deposit && open && b.depositStatus !== 'none' ? depositPayHtml(venue, b) : '');
+    }
+
+    function show(b, justAnswered) {
+      if (!b) {
+        card.innerHTML = '<h1>Бронь не найдена</h1><p class="gx-muted">Возможно, ссылка неполная. ' +
+          'Позвоните нам' + (venuePhone(venue) ? ': <a href="tel:' + onlyDigits(venuePhone(venue)) + '">' + esc(venuePhone(venue)) + '</a>' : '') + '.</p>';
+        return;
+      }
+      var past = b.date < todayISO();
+      if (b.status === 'cancelled') {
+        card.innerHTML = '<div class="gx-icon">✕</div><h1>' + (justAnswered ? 'Бронь отменена' : 'Эта бронь отменена') + '</h1>' + details(b) +
+          '<p class="gx-muted">Спасибо, что предупредили. Стол передадим другим гостям.</p>' +
+          '<a class="btn" href="' + pageUrl('venue', venue.id) + '#hallBand">Выбрать другое время</a>';
+        return;
+      }
+      if (b.status === 'waitlist') {
+        card.innerHTML = '<h1>' + tr('wl.doneTitle') + '</h1>' + details(b) +
+          '<p class="gx-muted">' + tr('wl.doneText') + '</p>' +
+          '<button class="btn btn-ghost" type="button" data-answer="cancel">Отменить бронь</button>';
+        bindAnswers(b);
+        return;
+      }
+      if (b.status === 'seated' || b.status === 'done' || past) {
+        card.innerHTML = '<h1>Спасибо, что были у нас</h1>' + details(b) +
+          '<a class="btn" href="' + siteUrl('review', { id: venue.id, b: b.id }) + '">Оценить вечер</a>';
+        return;
+      }
+      if (b.guestReply === 'confirmed' || justAnswered === 'confirm') {
+        card.innerHTML = '<div class="gx-icon ok">✓</div><h1>Ждём вас!</h1>' + details(b) +
+          '<p class="gx-muted">Если планы поменяются, отмените бронь здесь же — это займёт секунду.</p>' +
+          '<a class="btn" id="gxIcs" download="bron.ics">Добавить в календарь</a>' +
+          '<button class="btn btn-ghost" type="button" data-answer="cancel">Отменить бронь</button>';
+      } else {
+        card.innerHTML = '<h1>Ваша бронь</h1>' + details(b) +
+          '<p class="gx-muted">Подтвердите, пожалуйста, что придёте. Если не получается — отмените, и мы отдадим стол другим гостям.</p>' +
+          '<button class="btn btn-coral" type="button" data-answer="confirm">Приду</button>' +
+          '<button class="btn btn-ghost" type="button" data-answer="cancel">Отменить бронь</button>';
+      }
+      var ics = document.getElementById('gxIcs');
+      if (ics) ics.href = icsLink(venue, Object.assign({ table: b.tableId }, b));
+      bindAnswers(b);
+    }
+
+    function bindAnswers(b) {
+      card.querySelectorAll('[data-answer]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var answer = btn.getAttribute('data-answer');
+          if (answer === 'cancel' && !confirmCancel(btn)) return;
+          btn.disabled = true;
+          OrynStore.guestRespond(b.id, answer)
+            .then(function () { return OrynStore.guestGet(b.id); })
+            .then(function (fresh) { show(fresh, answer); })
+            .catch(function () { btn.disabled = false; alertBox('Не получилось отправить. Проверьте интернет и попробуйте ещё раз.'); });
+        });
+      });
+    }
+
+    /* Отмена в два нажатия: первое меняет текст кнопки, второе отменяет */
+    function confirmCancel(btn) {
+      if (btn.dataset.sure) return true;
+      btn.dataset.sure = '1';
+      btn.textContent = 'Точно отменить? Нажмите ещё раз';
+      return false;
+    }
+    function alertBox(text) {
+      card.insertAdjacentHTML('beforeend', '<div class="form-error">' + esc(text) + '</div>');
+    }
+
+    if (!bookingId) show(null);
+    else OrynStore.guestGet(bookingId).then(function (b) { show(b); }).catch(function () { show(null); });
+
+    /* Ждём оплату депозита: раз в 20 секунд проверяем, не отметил ли администратор */
+    if (bookingId) setInterval(function () {
+      if (document.hidden || !card.querySelector('.dep-box:not(.paid)')) return;
+      OrynStore.guestGet(bookingId).then(function (b) { if (b && b.depositStatus === 'paid') show(b); });
+    }, 20000);
+  </script>
+</body>
+</html>
