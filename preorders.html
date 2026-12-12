@@ -16,6 +16,9 @@
        --------------------------------------------------------------------------
        Планшет у кассы или на кухне. Гость в пути оплатил заказ и сказал,
        когда приедет. Здесь кафе видит:
+         • «Оплата и возвраты» — новые заказы ждут счёта Kaspi: кассир выставляет
+           счёт в своём Kaspi Pay и жмёт «Оплачено». Деньги идут напрямую кафе.
+           Сюда же попадают отменённые оплаченные заказы — по ним нужен возврат;
          • «Скоро старт» — оплаченные заказы и обратный отсчёт до начала готовки;
          • «Готовить» — пора начинать (сигнал) и то, что уже готовится;
          • «Ждут гостя» — упаковано; если гость нажал «Я на месте», карточка мигает.
@@ -60,6 +63,11 @@
     <button type="button" class="pre-toggle" id="ctlSound"></button>
     <button type="button" class="btn btn-ghost pre-test" id="ctlTest">+ Тестовый заказ</button>
   </div>
+
+  <section class="pre-pay" id="payBlock" hidden>
+    <h2 class="kds-col-title">Оплата и возвраты <span id="cntPay"></span></h2>
+    <div class="pre-pay-grid" id="colPay"></div>
+  </section>
 
   <section class="pre-timeline" aria-label="Лента на час вперёд">
     <div class="pre-tl-head"><span>Следующий час</span><span class="pre-tl-legend"><i class="cook"></i>готовка <i class="pack"></i>гость приходит</span></div>
@@ -130,7 +138,7 @@
       var items = o.items.map(function (x) { var d = dish(x[0]); return { name: d.name, price: d.price, qty: x[1] }; });
       var order = {
         id: 'd' + (nextNum) + now.toString(36), number: String(nextNum++),
-        name: o.name, phone: '+7 70' + (1 + nextNum % 8) + ' ••• •• ' + (10 + nextNum % 89),
+        name: o.name, phone: '+7 700 555 0' + (nextNum % 10) + ' ' + (10 + nextNum * 7 % 89),
         items: items, total: items.reduce(function (s, i) { return s + i.qty * priceNum(i.price); }, 0),
         note: o.note || '', payment: o.pay || 'kaspi', paid: true,
         prep: o.prep || cfg.prepMin || 10, wish: 'eta', demo: true, kitchenLive: true,
@@ -145,6 +153,8 @@
       }
       if (o.arrivedAgo != null) order.arrivedAt = now - o.arrivedAgo * 60000;
       if (order.status === 'picked') order.pickedAt = order.readyAt + (o.wait || 1) * 60000;
+      if (order.status === 'awaiting') { order.paid = false; order.payDue = order.createdAt + (cfg.payMin || 5) * 60000; order.invoiced = !!o.invoiced; }
+      if (order.status === 'cancelled') { order.cancelledBy = o.by || 'guest'; order.cancelledAt = now - 60000; order.refund = 'due'; }
       return order;
     }
 
@@ -156,6 +166,9 @@
         { name: NAMES[8], items: [[4, 1], [5, 1]], ready: -48, created: -70,  status: 'picked', wait: 0.3 },
         { name: NAMES[9], items: [[2, 1], [8, 1]], ready: -31, created: -55,  status: 'picked', wait: 2.2, early: 3 },
         { name: NAMES[10], items: [[0, 1]],        ready: -18, created: -40,  status: 'picked', wait: 0.8 },
+        /* ждут оплаты счёта Kaspi и возврата */
+        { name: NAMES[9], items: [[0, 2], [5, 1]], ready: 28, created: -1, status: 'awaiting', prep: 8 },
+        { name: NAMES[8], items: [[1, 1], [8, 1]], ready: 40, created: -9, status: 'cancelled', by: 'guest' },
         /* ждут гостя */
         { name: NAMES[4], items: [[1, 1], [7, 1]], ready: -1, created: -26, status: 'ready', arrived: true, arrivedAgo: 0.6, note: 'Без лука' },
         { name: NAMES[3], items: [[3, 1]],         ready: 2,  created: -22, status: 'ready', early: 2 },
@@ -230,6 +243,8 @@
        ready — упакован, ждёт гостя.
        ------------------------------------------------------------------------ */
     function bucket(o, now) {
+      if (o.status === 'awaiting') return 'pay';
+      if (o.status === 'cancelled') return o.refund === 'due' ? 'refund' : 'done';
       if (o.status === 'picked') return 'done';
       if (o.status === 'ready') return 'ready';
       if (o.status === 'cooking') return 'cook';
@@ -252,16 +267,48 @@
       var hold = Preorders.settings(V).holdMin;
       var cls = 'kds-order pre-card pre-' + b + (o.arrived ? ' arrived' : '');
       var meta, action;
+      var cancelBtn = '<button type="button" class="pre-cancel" data-cancel="' + o.id + '">Не можем приготовить</button>';
+      var phone = '<button type="button" class="pre-phone" data-copy="' + esc(o.phone) + '" title="Скопировать номер">' + esc(o.phone) + '</button>';
+
+      if (b === 'pay') {
+        return '<div class="' + cls + '" data-order="' + o.id + '">' +
+            '<div class="kds-order-head"><b>№' + esc(o.number) + ' · ' + esc(o.name) + '</b><span>к ' + clock(o.readyAt) + '</span></div>' +
+            '<div class="pre-body"><div class="pre-main">' +
+              '<div class="pre-big"><span>' + (o.invoiced ? 'Ждём оплату' : 'Выставьте счёт Kaspi') + '</span><b class="pre-sum">' + money(o.total) + '</b></div>' +
+              '<div class="pre-meta">Kaspi Pay · Удалённая оплата · номер ' + phone + '</div>' +
+              '<div class="pre-meta">' + (o.invoiced ? 'Счёт отправлен. Гость оплатил — нажмите «Оплачено».' : 'Кухня не начинает, пока нет оплаты.') +
+                ' Снимется сам через <b data-count="' + o.payDue + '"></b></div>' +
+              '<div class="pre-meta">' + o.items.map(function (i) { return i.qty + '× ' + esc(i.name); }).join(', ') + '</div>' +
+            '</div><div class="pre-actions">' +
+              (o.invoiced
+                ? '<button type="button" class="btn kds-btn" data-paid="' + o.id + '">Оплачено</button>'
+                : '<button type="button" class="btn kds-btn" data-invoice="' + o.id + '">Счёт выставлен</button>') +
+              '<button type="button" class="pre-cancel" data-cancel="' + o.id + '">Отменить</button>' +
+            '</div></div>' +
+          '</div>';
+      }
+      if (b === 'refund') {
+        var why = { guest: 'Гость отменил до старта готовки', cafe: 'Отменено кафе', timeout: '' }[o.cancelledBy] || '';
+        return '<div class="' + cls + '" data-order="' + o.id + '">' +
+            '<div class="kds-order-head"><b>№' + esc(o.number) + ' · ' + esc(o.name) + '</b><span>отменён в ' + clock(o.cancelledAt) + '</span></div>' +
+            '<div class="pre-body"><div class="pre-main">' +
+              '<div class="pre-big"><span>Вернуть гостю</span><b class="pre-sum bad">' + money(o.total) + '</b></div>' +
+              '<div class="pre-meta">' + why + '. Оформите возврат этого платежа в Kaspi Pay · номер ' + phone + '</div>' +
+            '</div><div class="pre-actions">' +
+              '<button type="button" class="btn kds-btn" data-refunded="' + o.id + '">Возврат сделан</button>' +
+            '</div></div>' +
+          '</div>';
+      }
 
       if (b === 'plan') {
         meta = '<div class="pre-big"><span>Старт через</span><b data-count="' + start + '"></b></div>' +
                '<div class="pre-meta">Гость будет к <b>' + clock(o.readyAt) + '</b> · начать в ' + clock(start) +
                (o.lateBy ? ' · <span class="pre-late">задерживается +' + o.lateBy + ' мин</span>' : '') + '</div>';
-        action = '<button type="button" class="btn btn-ghost kds-btn" data-act="cooking" data-id="' + o.id + '">Начать раньше</button>';
+        action = '<div class="pre-actions"><button type="button" class="btn btn-ghost kds-btn" data-act="cooking" data-id="' + o.id + '">Начать раньше</button>' + cancelBtn + '</div>';
       } else if (b === 'due') {
         meta = '<div class="pre-alert">' + (o.arrived ? 'Гость уже здесь — начинайте!' : 'Пора начинать!') + '</div>' +
                '<div class="pre-meta">Должно быть готово к <b>' + clock(o.readyAt) + '</b> · готовка ' + o.prep + ' мин</div>';
-        action = '<button type="button" class="btn kds-btn" data-act="cooking" data-id="' + o.id + '">Начали</button>';
+        action = '<div class="pre-actions"><button type="button" class="btn kds-btn" data-act="cooking" data-id="' + o.id + '">Начали</button>' + cancelBtn + '</div>';
       } else if (b === 'cook') {
         var target = o.readyAt - Preorders.PACK_MIN * 60000;
         meta = '<div class="pre-big"><span>Упаковать через</span><b data-count="' + target + '" data-late-ok="1"></b></div>' +
@@ -297,12 +344,20 @@
       var all = Preorders.list(V);
       all.forEach(function (o) { if (!o.kitchenLive) Preorders.update(V, o.id, { kitchenLive: true }); });
 
-      var cols = { plan: [], due: [], cook: [], ready: [] };
+      var cols = { pay: [], refund: [], plan: [], due: [], cook: [], ready: [] };
       all.forEach(function (o) { var b = bucket(o, now); if (cols[b]) cols[b].push(o); });
       cols.plan.sort(function (a, b) { return Preorders.startAt(a) - Preorders.startAt(b); });
       cols.due.sort(function (a, b) { return (b.arrived ? 1 : 0) - (a.arrived ? 1 : 0) || a.readyAt - b.readyAt; });
       cols.cook.sort(function (a, b) { return a.readyAt - b.readyAt; });
       cols.ready.sort(function (a, b) { return (b.arrived ? 1 : 0) - (a.arrived ? 1 : 0) || a.readyAt - b.readyAt; });
+
+      cols.pay.sort(function (a, b) { return a.payDue - b.payDue; });
+      document.getElementById('colPay').innerHTML =
+        cols.pay.map(function (o) { return card(o, 'pay', now); }).join('') +
+        cols.refund.map(function (o) { return card(o, 'refund', now); }).join('');
+      var nPay = cols.pay.length + cols.refund.length;
+      document.getElementById('payBlock').hidden = nPay === 0;
+      document.getElementById('cntPay').textContent = nPay ? '· ' + nPay : '';
 
       document.getElementById('colPlan').innerHTML = cols.plan.map(function (o) { return card(o, 'plan', now); }).join('');
       document.getElementById('colCook').innerHTML =
@@ -324,13 +379,13 @@
     }
 
     function sig(all, now) {
-      return all.map(function (o) { return o.id + bucket(o, now) + (o.arrived ? 'a' : '') + o.readyAt; }).join('|');
+      return all.map(function (o) { return o.id + bucket(o, now) + (o.arrived ? 'a' : '') + (o.invoiced ? 'i' : '') + o.readyAt; }).join('|');
     }
 
     function renderTimeline(all, now) {
       var span = 60 * 60000, from = now - 5 * 60000, to = from + span;
       function x(t) { return Math.max(0, Math.min(100, (t - from) / span * 100)); }
-      var rows = all.filter(function (o) { return o.status !== 'picked' && o.readyAt > from && Preorders.startAt(o) < to; })
+      var rows = all.filter(function (o) { return o.status !== 'picked' && o.status !== 'awaiting' && o.status !== 'cancelled' && o.readyAt > from && Preorders.startAt(o) < to; })
                     .sort(function (a, b) { return Preorders.startAt(a) - Preorders.startAt(b); });
       var ticks = '';
       for (var m = 0; m <= 60; m += 10) {
@@ -357,10 +412,11 @@
       var onTime = done.filter(function (o) { return (o.doneAt || 0) <= o.readyAt + 30000; }).length;
       var picked = all.filter(function (o) { return o.status === 'picked' && o.pickedAt; });
       var waits = picked.map(function (o) { return Math.max(0, o.pickedAt - Math.max(o.readyAt, o.arrivedAt || o.readyAt)) / 60000; }).sort(function (a, b) { return a - b; });
-      var revenue = all.reduce(function (s, o) { return s + (o.paid ? o.total : 0); }, 0);
+      var revenue = all.reduce(function (s, o) { return s + (o.paid && o.status !== 'cancelled' ? o.total : 0); }, 0);
+      var live = all.filter(function (o) { return o.status !== 'cancelled' && o.status !== 'awaiting'; });
       var kpis = [
-        ['Предзаказов', String(all.length)],
-        ['Оплачено онлайн', money(revenue)],
+        ['Предзаказов', String(live.length)],
+        ['Оплачено через Kaspi', money(revenue)],
         ['Готово к приходу', done.length ? Math.round(onTime / done.length * 100) + '%' : '—'],
         ['Ожидание на выдаче', waits.length ? (Math.round(waits[Math.floor(waits.length / 2)] * 10) / 10).toString().replace('.', ',') + ' мин' : '—']
       ];
@@ -395,6 +451,14 @@
       var all = Preorders.list(V);
       renderTimeline(all, now);
 
+      /* Счёт не оплачен вовремя — заказ снимается сам, кухня его не увидит */
+      all.forEach(function (o) {
+        if (o.status === 'awaiting' && o.payDue && now > o.payDue) {
+          Preorders.cancel(V, o.id, 'timeout');
+          if (booted) toast('№' + o.number + ' не оплачен вовремя — заказ снят');
+        }
+      });
+
       /* Пришло время старта — один сигнал на заказ */
       all.forEach(function (o) {
         if (o.status === 'scheduled' && now >= Preorders.startAt(o) && !alerted[o.id]) {
@@ -411,7 +475,39 @@
     /* ------------------------------------------------------------------------
        5. КНОПКИ: «Начали», «Готово, упаковано», «Выдан»
        ------------------------------------------------------------------------ */
+    var armedCancel = '';
     document.addEventListener('click', function (e) {
+      var t = e.target.closest('[data-invoice],[data-paid],[data-refunded],[data-cancel],[data-copy]');
+      if (t) {
+        var o;
+        if (t.hasAttribute('data-copy')) {
+          var num = t.getAttribute('data-copy');
+          if (navigator.clipboard) navigator.clipboard.writeText(num.replace(/[^\d+]/g, '')).catch(function () {});
+          toast('Номер ' + num + ' скопирован — вставьте его в Kaspi Pay');
+          return;
+        }
+        if (t.hasAttribute('data-invoice')) {
+          o = Preorders.update(V, t.getAttribute('data-invoice'), { invoiced: true, invoicedAt: Date.now() });
+          if (o) toast('№' + o.number + ': гость видит «Счёт отправлен в Kaspi»');
+        } else if (t.hasAttribute('data-paid')) {
+          o = Preorders.markPaid(V, t.getAttribute('data-paid'));
+          if (o) toast('№' + o.number + ' оплачен — в очереди, старт в ' + clock(Preorders.startAt(o)) +
+            (o.shifted ? '. Время готовности сдвинуто на ' + clock(o.readyAt) : ''));
+        } else if (t.hasAttribute('data-refunded')) {
+          o = Preorders.update(V, t.getAttribute('data-refunded'), { refund: 'done', refundedAt: Date.now() });
+          if (o) toast('№' + o.number + ': гость видит «Возврат оформлен»');
+        } else {
+          /* Отмена в два касания — чтобы не снять заказ случайно */
+          var id = t.getAttribute('data-cancel');
+          if (armedCancel !== id) { armedCancel = id; t.classList.add('sure'); t.textContent = 'Точно отменить?'; return; }
+          armedCancel = '';
+          o = Preorders.cancel(V, id, 'cafe');
+          if (o) toast('№' + o.number + ' отменён' + (o.refund === 'due' ? ' — верните гостю ' + money(o.total) : ''));
+        }
+        if (o) known[o.id] = snap(o);
+        render();
+        return;
+      }
       var b = e.target.closest('[data-act]');
       if (!b) return;
       var o = Preorders.update(V, b.getAttribute('data-id'), { status: b.getAttribute('data-act') });
@@ -425,19 +521,25 @@
        6. НОВЫЕ ЗАКАЗЫ И ИЗМЕНЕНИЯ ОТ ГОСТЕЙ (из другой вкладки)
        ------------------------------------------------------------------------ */
     var known = {}, booted = false;
+    function snap(o) { return { readyAt: o.readyAt, arrived: !!o.arrived, status: o.status }; }
     function arrived(o) {
-      known[o.id] = { readyAt: o.readyAt, arrived: !!o.arrived };
+      known[o.id] = snap(o);
       if (!booted) return;
       if (Preorders.settings(V).sound) Preorders.beep(2, 990);
+      if (o.status === 'awaiting') { toast('Новый заказ №' + o.number + ' на ' + money(o.total) + ' — выставьте счёт Kaspi на ' + o.phone); return; }
       toast('Новый предзаказ №' + o.number + ' · гость будет к ' + clock(o.readyAt) + ', начать в ' + clock(Preorders.startAt(o)));
     }
     function diff() {
       Preorders.list(V).forEach(function (o) {
         var k = known[o.id];
         if (!k) { arrived(o); return; }
+        if (o.status === 'cancelled' && k.status !== 'cancelled' && booted && o.cancelledBy === 'guest') {
+          toast('Гость отменил №' + o.number + (o.refund === 'due' ? ' — верните ' + money(o.total) + ' в Kaspi Pay' : ''));
+          if (Preorders.settings(V).sound) Preorders.beep(1, 520);
+        } else
         if (o.readyAt !== k.readyAt && booted) toast('№' + o.number + ' задерживается — новое время ' + clock(o.readyAt) + ', старт сдвинут на ' + clock(Preorders.startAt(o)));
         if (o.arrived && !k.arrived && booted) { toast('Гость №' + o.number + ' на месте'); if (Preorders.settings(V).sound) Preorders.beep(1, 660); }
-        known[o.id] = { readyAt: o.readyAt, arrived: !!o.arrived };
+        known[o.id] = snap(o);
       });
     }
     Preorders.onChange(V, function () { diff(); renderControls(); render(); });

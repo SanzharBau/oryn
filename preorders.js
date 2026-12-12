@@ -19,11 +19,20 @@
    появится на экране кафе сразу (событие storage). В рабочей версии
    save()/list() заменяются на запросы к серверу, остальное не меняется.
 
+   Оплата (этап 1, без интеграций): деньги идут напрямую кафе через его
+   Kaspi Pay. Кассир выставляет гостю счёт («Удалённая оплата») и жмёт
+   «Оплачено» — только после этого заказ встаёт в очередь кухни. Orын
+   деньги гостей не принимает и не хранит. Когда подключим автосчёт
+   Kaspi по API, меняется только то, кто вызывает markPaid().
+
    Статусы заказа:
+       awaiting  — оформлен, ждёт оплаты счёта Kaspi
        scheduled — оплачен, ждёт своего времени старта
        cooking   — кухня готовит
        ready     — упакован, ждёт гостя
        picked    — выдан
+       cancelled — отменён (гостем до старта готовки, кафе или не оплачен)
+                   refund: 'due' — кафе должно вернуть деньги, 'done' — вернуло
    ============================================================================ */
 
 var Preorders = (function () {
@@ -31,6 +40,8 @@ var Preorders = (function () {
   var PACK_MIN = 2;        // упаковка и выдача на полку
   var STATUS = ['scheduled', 'cooking', 'ready', 'picked'];
   var TITLES = {
+    awaiting:  'Ждёт оплаты',
+    cancelled: 'Отменён',
     scheduled: 'В очереди',
     cooking:   'Готовится',
     ready:     'Готов, ждёт гостя',
@@ -82,6 +93,36 @@ var Preorders = (function () {
     return found;
   }
 
+  /* Кассир подтвердил оплату счёта Kaspi. Если гость платил долго и кухня
+     уже не успевает к назначенному времени — честно сдвигаем готовность. */
+  function markPaid(venueId, id) {
+    var o = get(venueId, id);
+    if (!o || o.status !== 'awaiting') return o;
+    var now = Date.now();
+    var earliest = now + (o.prep + PACK_MIN) * 60000;
+    return update(venueId, id, {
+      status: 'scheduled', paid: true, paidAt: now,
+      readyAt: Math.max(o.readyAt, earliest), shifted: o.readyAt < earliest
+    });
+  }
+
+  /* Отмена. by: 'guest' | 'cafe' | 'timeout'. Если заказ был оплачен —
+     за кафе остаётся возврат в Kaspi Pay (refund: 'due'). */
+  function cancel(venueId, id, by) {
+    var o = get(venueId, id);
+    if (!o || o.status === 'cancelled' || o.status === 'picked') return o;
+    return update(venueId, id, {
+      status: 'cancelled', cancelledBy: by, cancelledAt: Date.now(),
+      refund: o.paid ? 'due' : 'none'
+    });
+  }
+
+  /* Гость может отменить, пока кухня не начала готовить */
+  function canCancel(order, now) {
+    var st = effectiveStatus(order, now);
+    return st === 'awaiting' || st === 'scheduled';
+  }
+
   /* Настройки кафе. Меняются на экране предзаказов, читаются в меню гостя. */
   function settings(venueId) {
     return Object.assign({ paused: false, busyMin: 0, holdMin: 15, sound: true }, read(settingsKey(venueId), {}));
@@ -102,6 +143,7 @@ var Preorders = (function () {
      телефоне), статусы двигаются сами по времени. Отметки кухни главнее. */
   function effectiveStatus(order, now) {
     now = now || Date.now();
+    if (order.status === 'awaiting' || order.status === 'cancelled') return order.status;
     var byKitchen = STATUS.indexOf(order.status || 'scheduled');
     var byTime = 0;
     if (now >= startAt(order)) byTime = 1;
@@ -154,6 +196,7 @@ var Preorders = (function () {
   return {
     PACK_MIN: PACK_MIN, STATUS: STATUS, TITLES: TITLES,
     list: list, get: get, upsert: upsert, update: update, saveAll: saveAll,
+    markPaid: markPaid, cancel: cancel, canCancel: canCancel,
     settings: settings, setSettings: setSettings,
     startAt: startAt, effectiveStatus: effectiveStatus,
     onChange: onChange, clock: clock, beep: beep, notify: notify, askNotify: askNotify

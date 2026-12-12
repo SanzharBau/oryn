@@ -8,11 +8,17 @@
    Опаздывает — жмёт «Задерживаюсь +10», и кухня сдвигает старт.
 
    Включается в venues.js у заведения:
-       order: { takeaway: true, prepMin: 10, holdMin: 15, payments: ['kaspi', 'card'] }
+       order: { takeaway: true, prepMin: 10, holdMin: 15, payMin: 5,
+                payments: ['kaspi', 'pickup'], kaspiPayUrl: '' }
+
+   Оплата: деньги идут напрямую кафе через его Kaspi Pay. Гость оформляет
+   заказ → кассир выставляет счёт Kaspi на его номер → гость подтверждает
+   в приложении → кассир жмёт «Оплачено» → заказ встаёт в очередь кухни.
+   Счёт не оплачен за payMin минут — заказ снимается сам. До старта готовки
+   гость может отменить заказ с полным возвратом; после — нет.
 
    Очередь заказов и статусы — в preorders.js (общая с экраном кафе
-   preorders.html). Пока без сервера и без настоящей оплаты: всё в браузере,
-   «оплата» — демонстрация. Kaspi Pay подключается в функции pay().
+   preorders.html). Пока без сервера: всё в браузере.
 
    Подключение: <script src="preorders.js"></script><script src="order.js"></script>
    после venues.js и app.js.
@@ -27,7 +33,7 @@ var Order = (function () {
   var payment = null;
 
   var PAYMENTS = {
-    kaspi:  { title: 'Kaspi Pay',        note: 'Подтвердите оплату в приложении Kaspi' },
+    kaspi:  { title: 'Kaspi',            note: 'Счёт придёт в приложение Kaspi.kz на ваш номер' },
     card:   { title: 'Картой онлайн',    note: 'Visa, Mastercard, Apple Pay' },
     pickup: { title: 'При получении',    note: 'Кухня начнёт после звонка администратора' }
   };
@@ -107,6 +113,16 @@ var Order = (function () {
     if (id && typeof id === 'object') id = id.id;          // старый формат
     var o = id ? Preorders.get(venue.id, id) : null;
     if (!o || o.status === 'picked' || Date.now() - o.readyAt > 3 * 3600000) return null;
+    return settle(o);
+  }
+
+  /* Счёт не оплачен вовремя — заказ снимается сам, деньги не списаны.
+     Демо на одном телефоне (экран кафе не открыт): оплату засчитываем сами. */
+  function settle(o) {
+    if (!o || o.status !== 'awaiting') return o;
+    var now = Date.now();
+    if (!o.kitchenLive && now - o.createdAt > 8000) return Preorders.markPaid(venue.id, o.id);
+    if (o.payDue && now > o.payDue) return Preorders.cancel(venue.id, o.id, 'timeout');
     return o;
   }
 
@@ -125,7 +141,8 @@ var Order = (function () {
     } else if (o) {
       var st = Preorders.effectiveStatus(o);
       bar.innerHTML = '<span class="ord-bar-info"><b>Заказ №' + esc(o.number) + '</b> · ' +
-        (st === 'ready' ? 'готов, ждёт вас' : st === 'cooking' ? 'готовится, будет к ' + clock(o.readyAt)
+        (st === 'awaiting' ? 'ждёт оплаты в Kaspi' : st === 'cancelled' ? 'отменён'
+          : st === 'ready' ? 'готов, ждёт вас' : st === 'cooking' ? 'готовится, будет к ' + clock(o.readyAt)
           : 'старт готовки в ' + clock(Preorders.startAt(o)) + ', к ' + clock(o.readyAt)) + '</span>' +
         '<span class="ord-bar-go">Статус</span>';
     } else {
@@ -228,6 +245,7 @@ var Order = (function () {
         '<div class="field"><label for="ordName">Имя</label><input id="ordName" type="text" autocomplete="name" placeholder="Как к вам обращаться" value="' + esc(saved.name || '') + '"></div>' +
         '<div class="field"><label for="ordPhone">Телефон</label><input id="ordPhone" type="tel" autocomplete="tel" placeholder="+7 701 234 56 78" value="' + esc(saved.phone || '') + '"></div>' +
       '</div>' +
+      (payment === 'kaspi' ? '<div class="ord-hint ord-phone-hint">На этот номер придёт счёт Kaspi — укажите тот, к которому привязан ваш Kaspi.</div>' : '') +
       '<div class="field"><label for="ordNote">Комментарий <span class="field-opt">— необязательно</span></label>' +
         '<input id="ordNote" type="text" maxlength="200" placeholder="Без лука, острее, приборы не нужны…" value="' + esc(load('note', '')) + '"></div>' +
 
@@ -237,10 +255,20 @@ var Order = (function () {
           PAYMENTS[p].title + '<small>' + PAYMENTS[p].note + '</small></button>';
       }).join('') + '</div>' +
 
+      /* Правила показываем до оплаты — потом не будет споров на выдаче */
+      (payment === 'pickup' ? '' :
+      '<div class="ord-rules"><b>Отмена и возврат</b><ul>' +
+        '<li>До ' + (startsNow ? 'начала готовки' : clock(start) + ', пока кухня не начала,') + ' отмена бесплатная — вернём всю сумму.</li>' +
+        '<li>Кухня начала готовить — заказ уже не отменяется.</li>' +
+        '<li>Кафе не может приготовить — вернём деньги полностью.</li>' +
+      '</ul></div>') +
+
       '<div class="form-error" id="ordError">' + (error ? esc(error) : '') + '</div>' +
       '<button class="btn ord-submit" type="button" id="ordSubmit"' + (s.paused ? ' disabled' : '') + '>' +
-        (payment === 'pickup' ? 'Отправить заказ · ' : 'Оплатить ') + money(total()) + '</button>' +
-      '<div class="ord-demo">Демо: деньги не списываются.</div>';
+        (payment === 'pickup' ? 'Отправить заказ · ' : payment === 'kaspi' ? 'Заказать · счёт Kaspi на ' : 'Оплатить ') + money(total()) + '</button>' +
+      '<div class="ord-demo">' + (payment === 'kaspi'
+        ? 'Оплата идёт напрямую кафе через Kaspi. Кухня начнёт только после оплаты.'
+        : 'Демо: деньги не списываются.') + '</div>';
 
     body.querySelectorAll('[data-minus]').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -283,7 +311,7 @@ var Order = (function () {
 
     var btn = document.getElementById('ordSubmit');
     btn.disabled = true;
-    btn.textContent = payment === 'kaspi' ? 'Ждём подтверждения в Kaspi…' : payment === 'card' ? 'Проводим оплату…' : 'Отправляем…';
+    btn.textContent = payment === 'card' ? 'Проводим оплату…' : 'Отправляем заказ…';
 
     pay(function () {
       var now = Date.now();
@@ -292,24 +320,29 @@ var Order = (function () {
         id: 'o' + now.toString(36),
         number: String(Math.floor(100 + Math.random() * 900)),
         items: cart.slice(), total: total(), name: name, phone: phone, note: note,
-        payment: payment, paid: payment !== 'pickup',
+        payment: payment, paid: payment === 'card',
         createdAt: now, readyAt: now + mins * 60000, prep: prepTime(),
         wish: pickup === 'asap' ? 'asap' : 'eta',
-        status: 'scheduled', log: [{ status: 'scheduled', at: now }]
+        status: 'scheduled'
       };
+      /* Kaspi: заказ ждёт, пока кассир выставит счёт и подтвердит оплату */
+      if (payment === 'kaspi') { order.status = 'awaiting'; order.payDue = now + (cfg.payMin || 5) * 60000; }
+      order.log = [{ status: order.status, at: now }];
       Preorders.upsert(venue.id, order);
       save('last', order.id);
       save('note', '');
       cart = [];
       pickup = 'asap';
       changed();
+      lastSeen[order.id] = order.status;
       /* В рабочей версии: POST /api/orders → экран кафе + SMS/WhatsApp гостю */
       renderStatus(order.id);
     });
   }
 
-  /* Демонстрация оплаты. Настоящий Kaspi Pay / эквайринг подключается здесь. */
-  function pay(done) { setTimeout(done, 1300); }
+  /* Kaspi: оплату подтверждает кафе (Preorders.markPaid), здесь только отправка.
+     Карта — демонстрация; интернет-эквайринг подключается здесь. */
+  function pay(done) { setTimeout(done, payment === 'card' ? 1300 : 500); }
 
 
   /* ------------------------------------------------------------------------
@@ -324,14 +357,33 @@ var Order = (function () {
     shownId = id;
     clearInterval(timer);
     draw();
-    timer = setInterval(function () { if (overlay.classList.contains('open')) draw(); }, 5000);
+    /* Раз в секунду обновляем только отсчёт оплаты; весь экран перерисовываем,
+       лишь когда что-то изменилось, — иначе кнопка пропадала бы из-под пальца. */
+    timer = setInterval(function () {
+      if (!overlay.classList.contains('open')) return;
+      var o = settle(Preorders.get(venue.id, shownId));
+      var left = document.getElementById('ordPayLeft');
+      if (o && left) left.textContent = payLeft(o);
+      if (!o || stamp(o) !== drawn) draw();
+    }, 1000);
+  }
+  var drawn = '', armed = 0;
+  function stamp(o) {
+    var now = Date.now();
+    return [Preorders.effectiveStatus(o, now), o.readyAt, o.arrived, o.invoiced, o.refund, Math.floor(now / 60000)].join('|');
+  }
+  function payLeft(o) {
+    var left = Math.max(0, o.payDue - Date.now());
+    return Math.floor(left / 60000) + ':' + String(Math.floor(left / 1000) % 60).padStart(2, '0');
   }
 
   function draw() {
-    var order = Preorders.get(venue.id, shownId);
+    var order = settle(Preorders.get(venue.id, shownId));
     if (!order) { close(); return; }
     var now = Date.now();
     var st = Preorders.effectiveStatus(order, now);
+    drawn = stamp(order);
+    if (st === 'awaiting' || st === 'cancelled') { drawPayment(order, st, now); return; }
     var start = Preorders.startAt(order);
     var left = Math.max(0, Math.ceil((order.readyAt - now) / 60000));
     var hold = shop().holdMin || cfg.holdMin || 15;
@@ -339,6 +391,7 @@ var Order = (function () {
 
     var headline = {
       scheduled: 'Будет готов к <b>' + clock(order.readyAt) + '</b>' +
+                 (order.shifted ? '<small>Оплата пришла позже, поэтому время сдвинулось.</small>' : '') +
                  '<small>Кухня начнёт в ' + clock(start) + ' — через ' + Math.max(1, Math.ceil((start - now) / 60000)) + ' мин</small>',
       cooking:   'Готовим · будет к <b>' + clock(order.readyAt) + '</b><small>ещё ~' + left + ' мин</small>',
       ready:     '<b>Готов!</b> Покажите номер на выдаче<small>Держим горячим до ' + clock(Math.max(order.readyAt, order.doneAt || 0) + hold * 60000) + '</small>',
@@ -373,8 +426,14 @@ var Order = (function () {
           (order.arrived ? (st === 'ready' ? 'Я забрал заказ' : 'Жду у выдачи') : 'Я на месте') + '</button>') +
         ((venue.contacts || {}).map2gis ? '<a class="btn btn-ghost" target="_blank" rel="noopener" href="' + esc(venue.contacts.map2gis) + '">Маршрут в 2ГИС</a>' : '') +
         '<button class="btn btn-ghost" type="button" id="ordNew">' + (st === 'picked' ? 'Новый заказ' : 'Свернуть') + '</button>' +
+        (st === 'scheduled' && order.paid
+          ? '<button class="ord-cancel" type="button" id="ordCancel">Отменить заказ и вернуть ' + money(order.total) + '</button>' +
+            '<div class="ord-demo">Отмена с возвратом возможна до ' + clock(start) + ', пока кухня не начала готовить.</div>'
+          : st === 'scheduled' ? '<button class="ord-cancel" type="button" id="ordCancel">Отменить заказ</button>'
+          : st === 'cooking' ? '<div class="ord-demo">Кухня уже готовит — заказ не отменяется.</div>' : '') +
         '<div class="ord-demo">Демо: если экран кафе не открыт, статусы меняются сами по времени.</div>' +
       '</div>';
+    bindCancel(order);
 
     body.querySelectorAll('[data-late]').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -396,6 +455,61 @@ var Order = (function () {
   }
   function step(done, text) { return '<li class="' + (done ? 'ok' : '') + '">' + text + '</li>'; }
 
+  /* Отмена в два касания, без системных окон: первое — «Точно?», второе — отмена */
+  function bindCancel(order) {
+    var c = document.getElementById('ordCancel');
+    if (!c) return;
+    function arm() { c.classList.add('sure'); c.textContent = 'Точно отменить? Нажмите ещё раз'; }
+    if (Date.now() - armed < 8000) arm();
+    c.addEventListener('click', function () {
+      if (!c.classList.contains('sure')) { armed = Date.now(); arm(); return; }
+      armed = 0;
+      var fresh = Preorders.get(venue.id, order.id);
+      if (fresh && Preorders.canCancel(fresh)) Preorders.cancel(venue.id, order.id, 'guest');
+      draw(); renderBar();
+    });
+  }
+
+  /* Экран «ждём оплату» и экран отменённого заказа */
+  function drawPayment(order, st, now) {
+    var html;
+    if (st === 'awaiting') {
+      html =
+        '<div class="ord-num-label">Заказ №' + esc(order.number) + ' · ждём оплату</div>' +
+        '<div class="ord-num ord-sum">' + money(order.total) + '</div>' +
+        '<div class="ord-ready">' + (order.invoiced
+          ? '<b>Счёт отправлен в Kaspi</b><small>Откройте приложение Kaspi.kz и подтвердите оплату. Счёт на номер ' + esc(order.phone) + '.</small>'
+          : 'Кафе выставляет счёт в Kaspi<small>Он придёт в приложение Kaspi.kz на номер ' + esc(order.phone) + '. Обычно это меньше минуты.</small>') + '</div>' +
+        '<ol class="ord-steps">' +
+          step(true, 'Заказ принят') + step(!!order.invoiced, 'Счёт Kaspi') + step(false, 'Оплата') + step(false, 'Кухня к ' + clock(order.readyAt)) +
+        '</ol>' +
+        '<div class="ord-plan">' +
+          '<div class="ord-plan-row"><span>Оплатить до</span><b>' + clock(order.payDue) + ' · осталось <span id="ordPayLeft">' + payLeft(order) + '</span></b></div>' +
+          '<div class="ord-plan-note">Кухня начнёт только после оплаты. Не оплатите вовремя — заказ снимется сам, деньги не спишутся.</div>' +
+        '</div>' +
+        (cfg.kaspiPayUrl ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(cfg.kaspiPayUrl) + '">Оплатить в Kaspi</a>' : '') +
+        '<button class="btn btn-ghost" type="button" id="ordNew">Свернуть</button>' +
+        '<button class="ord-cancel" type="button" id="ordCancel">Отменить заказ</button>' +
+        '<div class="ord-demo">Демо: если экран кафе не открыт, оплата засчитывается сама через несколько секунд.</div>';
+    } else {
+      var why = { guest: 'Вы отменили заказ', cafe: 'Кафе не сможет приготовить заказ', timeout: 'Счёт не оплачен вовремя' }[order.cancelledBy] || 'Заказ отменён';
+      var refund = order.refund === 'done' ? '<b>Возврат ' + money(order.total) + ' оформлен</b><small>Деньги вернутся на ваш Kaspi Gold. Обычно это занимает несколько минут.</small>'
+                 : order.refund === 'due' ? 'Вернём <b>' + money(order.total) + '</b><small>Кафе оформит возврат в Kaspi на тот же счёт, с которого вы платили.</small>'
+                 : '<small>Деньги не списывались.</small>';
+      html =
+        '<div class="ord-num-label">Заказ №' + esc(order.number) + ' отменён</div>' +
+        '<div class="ord-ready ord-cancelled">' + why + '</div>' +
+        '<div class="ord-ready">' + refund + '</div>' +
+        '<button class="btn" type="button" id="ordNew">Новый заказ</button>';
+    }
+    body.innerHTML = '<div class="ord-status">' + html + '</div>';
+    bindCancel(order);
+    document.getElementById('ordNew').addEventListener('click', function () {
+      if (st === 'cancelled') save('last', null);
+      close(); renderBar();
+    });
+  }
+
   /* Уведомления гостю, даже если окно свёрнуто: «начали готовить», «готово» */
   var lastSeen = {};
   function watch() {
@@ -406,6 +520,8 @@ var Order = (function () {
     var prev = lastSeen[o.id];
     lastSeen[o.id] = st;
     if (!prev || prev === st) return;
+    if (prev === 'awaiting' && st === 'scheduled') Preorders.notify(venue.name + ': оплата получена', 'Заказ №' + o.number + ' будет готов к ' + clock(o.readyAt));
+    if (st === 'cancelled' && o.cancelledBy !== 'guest') Preorders.notify(venue.name + ': заказ отменён', o.cancelledBy === 'cafe' ? 'Кафе вернёт деньги полностью' : 'Счёт не оплачен вовремя');
     if (st === 'cooking') Preorders.notify(venue.name + ': начали готовить', 'Заказ №' + o.number + ' будет готов к ' + clock(o.readyAt));
     if (st === 'ready') { Preorders.notify(venue.name + ': заказ готов', 'Заказ №' + o.number + ' упакован и ждёт вас'); Preorders.beep(2, 990); }
     if (overlay.classList.contains('open') && shownId === o.id) draw();

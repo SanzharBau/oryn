@@ -926,8 +926,12 @@ const venues = {
 
     /* Только навынос: оплата онлайн, кухня стартует ко времени прихода гостя.
        prepMin — минимум на готовку, holdMin — сколько держим готовый заказ горячим.
+       payMin — сколько минут ждём оплату счёта Kaspi, потом заказ снимается.
+       Деньги идут напрямую кафе через его Kaspi Pay — Orын их не принимает.
        Экран кафе: preorders.html?id=doner */
-    order: { takeaway: true, prepMin: 10, holdMin: 15, payments: ['kaspi', 'card', 'pickup'] },
+    order: { takeaway: true, prepMin: 10, holdMin: 15, payMin: 5,
+             payments: ['kaspi', 'pickup'],
+             kaspiPayUrl: '' },   // ссылка «Оплатить» из Kaspi Pay; пусто — кассир выставит счёт на номер гостя
 
     menu: [
       {

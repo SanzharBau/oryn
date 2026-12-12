@@ -3458,6 +3458,18 @@ body.has-cart .action-bar { display: none; }
 .ord-late .ord-opt { font-size: 16px; font-weight: 500; }
 .ord-arrived { margin: 14px 0 0; padding: 10px 12px; background: #E5F4EE; color: #11694C; font-size: 14px; }
 
+/* Оплата через Kaspi кафе: правила возврата, ожидание счёта, отмена */
+.ord-rules { margin: 16px 0 4px; padding: 12px 14px; border: 1px solid var(--border); color: var(--text); font-size: 13px; line-height: 1.5; }
+.ord-rules b { display: block; margin-bottom: 4px; font-weight: 500; }
+.ord-rules ul { margin: 0; padding-left: 18px; color: var(--muted); }
+.ord-phone-hint { margin: -4px 0 12px; }
+.ord-sum { font-size: 56px; margin: 6px 0 2px; }
+.ord-cancel { display: block; width: 100%; margin-top: 14px; padding: 10px; background: transparent; border: 0; color: #C0392B; font-family: var(--sans); font-size: 14px; text-decoration: underline; cursor: pointer; }
+.ord-cancel.sure { background: #FBEAEA; font-weight: 500; text-decoration: none; }
+.ord-cancelled { color: #8E2A22; font-size: 20px; }
+.ord-status .ord-plan { text-align: left; }
+.btn[hidden] { display: none; }
+
 /* Экран предзаказов для кафе (preorders.html) */
 .pre-controls { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px; padding: 14px var(--gut); background: var(--surface); border-bottom: 1px solid var(--border); }
 .pre-toggle { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 8px 14px; background: var(--background); border: 1px solid var(--border); color: var(--text); font-family: var(--sans); text-align: left; cursor: pointer; }
@@ -3474,6 +3486,19 @@ body.has-cart .action-bar { display: none; }
 .pre-seg button.on { background: var(--red); color: var(--cream); }
 .pre-test { margin-left: auto; min-height: 0; padding: 10px 16px; font-size: 12px; }
 
+.pre-pay { padding: 18px var(--gut) 0; }
+.pre-pay-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; }
+.pre-pay-grid .kds-order { margin-bottom: 0; }
+.pre-card.pre-pay { padding: 0; border-color: #B7791F; }
+.pre-card.pre-pay .kds-order-head { background: #FFF4DE; }
+.pre-card.pre-refund { border-color: #C0392B; }
+.pre-card.pre-refund .kds-order-head { background: #FBEAEA; }
+.pre-sum { font-size: 26px; }
+.pre-sum.bad { color: #C0392B; }
+.pre-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; flex-shrink: 0; }
+.pre-cancel { padding: 6px; background: transparent; border: 0; color: var(--muted); font-family: var(--sans); font-size: 12.5px; text-decoration: underline; cursor: pointer; }
+.pre-cancel.sure { background: #FBEAEA; color: #C0392B; font-weight: 500; text-decoration: none; }
+.pre-phone { padding: 1px 6px; background: var(--background); border: 1px dashed var(--border); color: var(--text); font-family: var(--sans); font-size: 14px; font-weight: 500; cursor: copy; }
 .pre-timeline { padding: 14px var(--gut) 4px; }
 .pre-tl-head { display: flex; justify-content: space-between; margin-bottom: 6px; color: var(--muted); font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
 .pre-tl-legend i { display: inline-block; width: 14px; height: 8px; margin: 0 5px 0 12px; vertical-align: 0; }
@@ -3526,6 +3551,8 @@ body.has-cart .action-bar { display: none; }
   .pre-test { margin-left: 0; }
   .pre-body { flex-wrap: wrap; }
   .pre-body .kds-btn { width: 100%; }
+  .pre-actions { width: 100%; }
+  .pre-pay-grid { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 640px) {
