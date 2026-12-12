@@ -425,7 +425,7 @@
     var monthStat = null;
     function loadMonth() {
       if (!Preorders.live || !Preorders.isStaff()) return;
-      OrynStore.rpcUser('preorder_staff_month', { p_venue: V }).then(function (m) { monthStat = m; }).catch(function () {});
+      OrynStore.rpcUser('preorder_staff_month', { p_venue: V }).then(function (m) { monthStat = m; renderStats(Preorders.list(V)); }).catch(function () {});
     }
     function renderStats(all) {
       var done = all.filter(function (o) { return o.status === 'picked' || o.status === 'ready'; });
