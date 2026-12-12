@@ -2546,6 +2546,11 @@ ul.a-list { list-style: square; }
 .hs-pill.in   { background: #FBE4E1; color: #A1301F; }
 .hs-pill.late { background: #FCEBD3; color: #8A5300; }
 .hs-pill.bad  { background: #EEE; color: #555; }
+.hs-pill.gok  { background: #E3F4EC; color: #11694C; }
+.hs-pill.star { background: #FFF3D6; color: #8A5E00; }
+.hs-pill.star.low { background: #FDE8E6; color: #B0322B; }
+.hs-sent { color: var(--muted); font-size: 12px; }
+.hs-review { margin-top: 6px; padding: 6px 10px; background: #FDE8E6; color: #8C2A22; font-size: 14px; }
 .hs-meta { margin-top: 4px; color: var(--muted); font-size: 14px; }
 .hs-note { margin-top: 6px; padding: 6px 10px; background: #FFF6E5; color: #6B4A12; font-size: 14px; }
 .hs-contact { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; font-size: 14px; }
@@ -2569,6 +2574,35 @@ ul.a-list { list-style: square; }
   .hs-actions { width: 100%; }
   .hs-actions .btn { flex: 1; }
 }
+
+
+/* ============================================================================
+   14в. СТРАНИЦЫ ГОСТЯ ПО ССЫЛКЕ (booking.html, review.html)
+   ----------------------------------------------------------------------------
+   Открываются из WhatsApp на телефоне: одна карточка по центру, крупные кнопки.
+   ============================================================================ */
+
+.gx-body { min-height: 100vh; background: var(--surface) var(--marble) center / cover no-repeat; }
+.gx { max-width: 460px; margin: 0 auto; padding: 40px 18px 30px; }
+.gx-brand { margin-bottom: 18px; text-align: center; color: var(--red); }
+.gx-brand b { display: block; font-family: var(--serif); font-size: 30px; font-weight: 500; }
+.gx-brand span { color: var(--muted); font-size: 14px; }
+.gx-card { display: flex; flex-direction: column; gap: 12px; padding: 28px 24px; background: #fff; border: 1px solid var(--border); text-align: center; box-shadow: 0 20px 50px rgba(12, 30, 48, 0.08); }
+.gx-card h1 { color: var(--red); font-family: var(--serif); font-size: 32px; font-weight: 500; line-height: 1.1; }
+.gx-card .btn { width: 100%; min-height: 52px; }
+.gx-card textarea { width: 100%; padding: 12px; border: 1px solid var(--border); font: inherit; font-size: 15px; resize: vertical; }
+.gx-when { color: var(--red); font-family: var(--serif); font-size: 26px; }
+.gx-meta { color: var(--text); font-size: 15px; }
+.gx-muted { color: var(--muted); font-size: 15px; line-height: 1.5; }
+.gx-icon { width: 56px; height: 56px; margin: 0 auto; border-radius: 50%; background: var(--sand); color: var(--red); font-size: 26px; line-height: 56px; }
+.gx-icon.ok { background: #E3F4EC; color: #11694C; }
+.gx-stars { display: flex; justify-content: center; gap: 6px; }
+.gx-star { width: 52px; height: 52px; border: none; background: none; color: #D9D4CC; font-size: 44px; line-height: 1; cursor: pointer; transition: transform 0.15s, color 0.15s; }
+.gx-star.on { color: #E0A21B; }
+.gx-star:hover { transform: scale(1.12); }
+.gx-score-word { min-height: 20px; color: var(--muted); font-size: 14px; }
+.gx-foot { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: center; }
+.gx-foot a { color: inherit; text-decoration: underline; }
 
 
 /* ============================================================================
