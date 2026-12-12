@@ -33,8 +33,12 @@
         <div class="owner-title" id="ownerTitle"></div>
         <div class="owner-sub" id="ownerSub"></div>
       </div>
-      <!-- Для фастфуда: экран кассы/кухни с предзаказами «ко времени» -->
-      <a class="btn" id="preorderLink" href="preorders.html" hidden>Экран предзаказов</a>
+      <div class="owner-head-btns">
+        <a class="btn btn-ghost" id="reportsLink" href="reports.html">Отчёт по броням, ссылки и QR</a>
+        <a class="btn btn-coral" id="hostessLink" href="hostess.html">Экран хостес — брони сегодня</a>
+        <!-- Для фастфуда: экран кассы/кухни с предзаказами «ко времени» -->
+        <a class="btn" id="preorderLink" href="preorders.html" hidden>Экран предзаказов</a>
+      </div>
     </div>
 
     <!-- Вкладки кабинета. Кнопки рисует owner-analytics.js. -->
@@ -111,6 +115,8 @@
 
   <script src="venues.js"></script>
   <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="bookings-store.js"></script>
   <script src="floorplan.js"></script>
   <script>
     /* ========================================================================
@@ -125,6 +131,10 @@
        ======================================================================== */
 
     var venue = initVenuePage('owner');
+    document.getElementById('hostessLink').href = pageUrl('hostess', venue.id);
+    document.getElementById('reportsLink').href = pageUrl('reports', venue.id);
+    /* У фастфуда без зала броней нет — вместо хостес у него экран предзаказов */
+    if (!hasHall(venue)) { document.getElementById('hostessLink').hidden = true; document.getElementById('reportsLink').hidden = true; }
 
     document.getElementById('ownerTitle').textContent = 'Отчёт за период';
     if (venue.order && venue.order.takeaway) {

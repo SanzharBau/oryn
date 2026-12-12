@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <title>Ваши данные</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Jost:wght@300;400;500&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="gx-body">
+
+  <!-- ==========================================================================
+       ВАШИ ДАННЫЕ — что заведение сохраняет о госте и как это удалить
+       --------------------------------------------------------------------------
+       privacy.html?id=circus
+       Ссылка на эту страницу стоит рядом с галочкой согласия в форме брони.
+       Кто отвечает за данные — берётся из venues.js → legal.
+       Текст — рабочий шаблон: перед запуском покажите его юристу заведения.
+       ========================================================================== -->
+
+  <main class="gx gx-wide">
+    <div class="gx-brand" id="gxVenue"></div>
+    <div class="gx-card gx-doc" id="gxDoc"></div>
+    <p class="gx-foot">Бронь через <a href="index.html">Orын</a></p>
+  </main>
+
+  <script src="venues.js"></script>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="bookings-store.js"></script>
+  <script>
+    var venue = getVenue();
+    var legal = venue.legal || {};
+    var c = venue.contacts || {};
+    var months = legal.keepMonths || 24;
+    document.title = 'Ваши данные — ' + venue.name;
+    document.getElementById('gxVenue').innerHTML =
+      '<b>' + esc(venue.name) + '</b><span>' + esc(c.address || venue.location || '') + '</span>';
+
+    var who = [legal.operator, legal.bin ? 'БИН/ИИН ' + legal.bin : '', legal.address].filter(Boolean).map(esc).join(', ');
+    var ways = [];
+    var tel = venuePhone(venue);
+    var wa = onlyDigits(c.whatsapp || '').length >= 10 ? c.whatsapp : tel;
+    if (tel) ways.push('позвоните: <a href="tel:' + esc(onlyDigits(tel)) + '">' + esc(tel) + '</a>');
+    if (wa) ways.push('<a href="' + esc(waUrl(wa, 'Здравствуйте! Прошу удалить мои данные из базы гостей ' + venue.name + '.')) +
+      '" target="_blank" rel="noopener">напишите в WhatsApp</a>');
+    if (legal.email) ways.push('напишите на <a href="mailto:' + esc(legal.email) + '">' + esc(legal.email) + '</a>');
+
+    document.getElementById('gxDoc').innerHTML =
+      '<h1>Ваши данные</h1>' +
+      '<p class="gx-muted">Коротко о том, что мы сохраняем, когда вы бронируете стол, и как это удалить.</p>' +
+      (OrynStore.live ? '' : '<div class="dep-box"><b>Это демонстрация</b><span>Сейчас сайт работает в режиме показа: всё, что вы вводите в форму, остаётся только в этом браузере и никуда не отправляется.</span></div>') +
+
+      '<h2>Кому вы оставляете данные</h2>' +
+      '<p>Заведению «' + esc(venue.name) + '»' + (who ? ' (' + who + ')' : '') + '. Оно решает, зачем и как долго данные хранятся. ' +
+      'Orын — сервис онлайн-бронирования: он хранит и показывает данные сотрудникам заведения по его поручению и не использует их для себя.</p>' +
+
+      '<h2>Что мы сохраняем</h2>' +
+      '<ul><li>Имя и телефон, чтобы подтвердить бронь и связаться с вами.</li>' +
+      '<li>Дату, время, число гостей и стол.</li>' +
+      '<li>Пожелания к визиту, если вы их написали.</li>' +
+      '<li>День рождения, если вы сами его указали.</li>' +
+      '<li>С какого сайта вы перешли (например, Instagram или 2ГИС).</li></ul>' +
+
+      '<h2>Зачем</h2>' +
+      '<p>Чтобы держать за вами стол, напомнить о визите, учесть пожелания и узнать вас в следующий раз. ' +
+      'Поздравление с днём рождения приходит, только если вы указали дату.</p>' +
+
+      '<h2>Чего мы не делаем</h2>' +
+      '<ul><li>Не храним данные банковских карт. Депозит вы платите через Kaspi напрямую заведению.</li>' +
+      '<li>Не продаём и не передаём базу гостей другим компаниям.</li>' +
+      '<li>Не показываем вашу бронь другим гостям: на карте зала виден только занятый стол, без имени и телефона.</li></ul>' +
+
+      '<h2>Кто видит данные</h2>' +
+      '<p>Только сотрудники заведения, каждый под своим паролем. Кто и когда менял бронь, записывается в журнал.</p>' +
+
+      '<h2>Сколько храним</h2>' +
+      '<p>' + months + ' ' + plural(months, 'месяц', 'месяца', 'месяцев') + ' после визита. Потом имя и телефон стираются, остаётся обезличенная запись «был визит».</p>' +
+
+      '<h2>Как удалить или исправить данные</h2>' +
+      '<p>В любой момент' + (ways.length ? ': ' + ways.join(', ') : ': скажите администратору заведения или ответьте на сообщение о вашей брони') + '. ' +
+      'Мы сотрём имя, телефон, пожелания и день рождения, отменим будущие брони и подтвердим вам, что данные удалены. ' +
+      'Так же можно отозвать согласие на обработку данных.</p>';
+
+    function plural(n, one, few, many) {
+      var a = n % 10, b = n % 100;
+      return a === 1 && b !== 11 ? one : (a >= 2 && a <= 4 && (b < 10 || b >= 20) ? few : many);
+    }
+  </script>
+</body>
+</html>

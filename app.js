@@ -31,7 +31,8 @@ function esc(value) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 /* '#2C0A0D' → '44, 10, 13'. Нужно для полупрозрачных цветов в CSS. */
@@ -99,6 +100,131 @@ function hasHall(venue) {
   return !!(venue && venue.hall && venue.hall.tables && venue.hall.tables.length);
 }
 function hallTables(venue) { return hasHall(venue) ? venue.hall.tables : []; }
+
+/* Полная ссылка на страницу сайта — для сообщений гостю в WhatsApp.
+   siteUrl('booking', { id: 'circus', b: '…' }) → 'https://…/oryn/booking.html?id=circus&b=…' */
+function siteUrl(page, params) {
+  var dir = window.location.href.split('?')[0].split('#')[0].replace(/[^/]*$/, '');
+  var q = Object.keys(params || {}).map(function (k) {
+    return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
+  }).join('&');
+  return dir + page + '.html' + (q ? '?' + q : '');
+}
+
+/* Ссылка wa.me на номер гостя с готовым текстом */
+function waUrl(phone, text) {
+  var d = onlyDigits(phone);
+  if (d.length === 11 && d[0] === '8') d = '7' + d.slice(1);
+  if (d.length === 10) d = '7' + d;
+  return 'https://wa.me/' + d + '?text=' + encodeURIComponent(text);
+}
+
+/* Куда вести довольного гостя оставить отзыв: ссылка из venues.js или поиск в 2ГИС */
+function reviewLink2gis(venue) {
+  var c = venue.contacts || {};
+  return c.review2gis || c.map2gis ||
+    'https://2gis.kz/' + (venue.citySlug || 'astana') + '/search/' + encodeURIComponent(venue.name);
+}
+
+/* Нужен ли депозит и сколько. Правила — в venues.js, блок deposit.
+   Возвращает сумму в тенге или 0. */
+function depositFor(venue, b) {
+  var d = venue.deposit;
+  if (!d || !b.date || !b.time) return 0;
+  var p = b.date.split('-');
+  var day = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getDay();
+  var table = b.tableId && venue.hall ? venue.hall.tables.filter(function (t) { return t.id === b.tableId; })[0] : null;
+  var need = (d.days || []).indexOf(day) !== -1 && b.time >= (d.fromTime || '00:00');
+  if (d.minGuests && b.guests >= d.minGuests) need = true;
+  if (table && (d.zones || []).indexOf(table.zone) !== -1) need = true;
+  return need ? (d.perGuest || 0) * b.guests : 0;
+}
+
+/* ----------------------------------------------------------------------------
+   ОТКУДА ПРИШЁЛ ГОСТЬ
+   ----------------------------------------------------------------------------
+   Ссылка из Instagram выглядит как venue.html?id=circus&src=instagram,
+   QR на столе — &src=qr-table. Метку запоминаем на сутки и кладём в бронь:
+   в отчёте владелец видит, какой канал приводит гостей.
+   Если метки нет — смотрим, с какого сайта перешли.
+   ---------------------------------------------------------------------------- */
+var CHANNELS = {
+  instagram: 'Instagram', '2gis': '2ГИС', google: 'Google', yandex: 'Яндекс', whatsapp: 'WhatsApp',
+  telegram: 'Telegram', tiktok: 'TikTok', qr: 'QR-код', 'qr-table': 'QR на столе', 'qr-door': 'QR на входе',
+  site: 'Сайт заведения', direct: 'Прямой заход'
+};
+function channelName(c) {
+  if (CHANNELS[c]) return CHANNELS[c];
+  return /^[a-z0-9_-]{1,24}$/.test(String(c || '')) ? c : CHANNELS.direct;   // незнакомую метку показываем как есть, мусор — нет
+}
+
+function visitChannel() {
+  function clean(c) { return String(c || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24); }
+  try {
+    var q = clean(new URLSearchParams(location.search).get('src'));
+    if (q) { localStorage.setItem('oryn.src', JSON.stringify({ c: q, at: Date.now() })); return q; }
+    var saved = JSON.parse(localStorage.getItem('oryn.src') || 'null');
+    if (saved && Date.now() - saved.at < 86400000) return clean(saved.c);
+    var ref = document.referrer ? new URL(document.referrer).hostname : '';
+    var byRef = /instagram\./.test(ref) ? 'instagram' : /2gis\./.test(ref) ? '2gis' : /google\./.test(ref) ? 'google'
+              : /yandex\.|ya\.ru/.test(ref) ? 'yandex' : /t\.me|telegram\./.test(ref) ? 'telegram'
+              : /tiktok\./.test(ref) ? 'tiktok' : '';
+    if (byRef) { localStorage.setItem('oryn.src', JSON.stringify({ c: byRef, at: Date.now() })); return byRef; }
+  } catch (e) {}
+  return 'direct';
+}
+var ORYN_CHANNEL = visitChannel();
+
+/* Акция заведения на эту дату и время (venues.js → offers) или null */
+function offerFor(venue, date, time) {
+  if (!venue || !venue.offers || !date || !time) return null;
+  var p = date.split('-');
+  var day = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getDay();
+  return venue.offers.filter(function (o) {
+    return (o.days || []).indexOf(day) !== -1 && time >= (o.from || '00:00') && time <= (o.to || '23:59');
+  })[0] || null;
+}
+
+/* 25000 → '25 000 ₸' */
+function money(n) {
+  return String(Math.round(n || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₸';
+}
+
+/* Блок «как оплатить депозит» — для гостя после брони и на странице брони */
+function depositPayHtml(venue, b) {
+  var d = venue.deposit || {};
+  var due = b.depositDue ? new Date(b.depositDue) : null;
+  var dueText = due ? String(due.getHours()).padStart(2, '0') + ':' + String(due.getMinutes()).padStart(2, '0') : '';
+  if (b.depositStatus === 'paid') {
+    return '<div class="dep-box paid"><b>Депозит ' + money(b.deposit) + ' оплачен</b>' +
+           '<span>Он войдёт в ваш счёт. Ждём вас!</span></div>';
+  }
+  return '<div class="dep-box">' +
+      '<b>Депозит ' + money(b.deposit) + '</b>' +
+      '<span>Чтобы закрепить стол, оплатите депозит' + (dueText ? ' до ' + dueText : '') + '. ' +
+      'Это не доплата: сумма войдёт в ваш счёт. Отмена раньше чем за ' + (d.freeCancelHours || 24) +
+      ' ч — вернём полностью.</span>' +
+      (d.kaspiPayUrl
+        ? '<a class="btn btn-coral" href="' + esc(d.kaspiPayUrl) + '" target="_blank" rel="noopener">Оплатить в Kaspi</a>'
+        : '<span class="dep-how">Администратор выставит счёт в Kaspi на ваш номер — оплатите его в приложении Kaspi.kz' +
+          (d.kaspiPhone ? '. Или переведите на Kaspi ' + esc(d.kaspiPhone) + ' с комментарием «депозит ' + esc(b.name) + '»' : '') + '.</span>') +
+    '</div>';
+}
+
+/* Текст по ключу на языке гостя (i18n.js). На страницах персонала
+   i18n.js не подключён — тогда берём русский текст отсюда. */
+function tr(key) {
+  if (typeof t === 'function') return t(key);
+  return ({
+    'wl.title': 'Лист ожидания',
+    'wl.text': 'На это время свободных столов нет. Оставьте номер — если кто-то отменит бронь, мы сразу напишем вам в WhatsApp.',
+    'wl.btn': 'Встать в лист ожидания',
+    'wl.doneTitle': 'Вы в листе ожидания',
+    'wl.doneText': 'Как только стол освободится, администратор напишет вам в WhatsApp.',
+    'bk.doneTitle': 'Заявка принята',
+    'bk.doneText': 'Администратор свяжется с вами для подтверждения.'
+  })[key] || key;
+}
 
 /* Собирает ссылку на страницу этого же заведения: pageUrl('menu') → 'menu.html?id=circus' */
 function pageUrl(page, venueId) {
@@ -218,7 +344,9 @@ function renderHero(venue, page) {
     menu:  { eyebrow: venue.name,     title: 'Меню',              sub: venue.tagline,
              photo: venue.menuCover },
     owner: { eyebrow: venue.name,     title: 'Кабинет владельца', sub: 'Демонстрация отчёта на примерных цифрах',
-             photo: null }
+             photo: null },
+    banquet: { eyebrow: venue.name,   title: 'Банкеты и корпоративы', sub: 'Посчитайте праздник за минуту и закрепите дату',
+             photo: (venue.about && venue.about.heroPhoto) || venue.cover }
   }[page] || { eyebrow: venue.location, title: venue.name, sub: venue.tagline, photo: venue.cover };
 
   /* Ссылки под текстом. На странице зала — бронь и меню; в меню — переход
@@ -318,7 +446,7 @@ function mountHeader(host, opts) {
   host.innerHTML =
     '<div class="nav-banner">' +
       '<span class="nav-msg">' + ICON_CLOCK + esc(opts.banner || '') + '</span>' +
-      '<span class="nav-city">' + esc(opts.city || '') + '</span>' +
+      '<span class="nav-city">' + esc(opts.city || '') + (typeof langSwitchHtml === 'function' ? langSwitchHtml() : '') + '</span>' +
     '</div>' +
     '<div class="nav-inner">' +
       '<nav class="nav-links" aria-label="Разделы">' + navLinksHtml(opts.left) + '</nav>' +
@@ -414,6 +542,7 @@ function renderLocalNav(venue, page) {
     : '<nav class="local-links" aria-label="Разделы заведения">' +
         '<a href="' + pageUrl('venue', id) + '">Обзор</a>' +
         '<a href="' + pageUrl('menu', id) + '"' + (page === 'menu' ? ' class="current"' : '') + '>Меню</a>' +
+        (venue.banquet ? '<a href="' + pageUrl('banquet', id) + '"' + (page === 'banquet' ? ' class="current"' : '') + '>Банкеты</a>' : '') +
       '</nav>';
 
   host.className = 'local-nav';
@@ -820,12 +949,13 @@ function circlePhotosHtml(photos) {
 /* ============================================================================
    8. МОДАЛЬНОЕ ОКНО БРОНИ
    ----------------------------------------------------------------------------
-   Пока без сервера: заявка складывается в массив bookings в памяти браузера.
-   Когда появится backend — отправку добавим в одном месте, в submitBooking().
+   Заявка уходит через OrynStore (bookings-store.js): в базу Supabase,
+   если она настроена в config.js, иначе в демо-хранилище браузера.
    ============================================================================ */
 
-var bookings = [];       // заявки текущей сессии (при перезагрузке страницы очищаются)
+var bookings = [];       // заявки, отправленные с этой страницы (сразу видны на карте)
 var bookingTable = null; // стол, с которого открыли форму (может быть null)
+var bookingMode = 'table'; // 'table' — бронь, 'waitlist' — лист ожидания
 
 /* Список времени от 10:00 до 23:30 с шагом 30 минут */
 function buildTimeList(from, to, step) {
@@ -892,6 +1022,17 @@ function createBookingModal(venue) {
           '<input type="text" id="bkNote" maxlength="200" placeholder="День рождения, детский стул, аллергия…">' +
         '</div>' +
 
+        '<div class="field" id="bkBirthdayField">' +
+          '<label for="bkBirthday">День рождения <span class="field-opt">— необязательно, пришлём подарок</span></label>' +
+          '<input type="date" id="bkBirthday">' +
+        '</div>' +
+        '<div class="dep-note" id="bookingDeposit"></div>' +
+        '<div class="offer-note" id="bookingOffer" style="display:none"></div>' +
+        /* Ловушка для ботов: человек это поле не видит и не заполняет */
+        '<div class="hp-field" aria-hidden="true"><label for="bkWebsite">Сайт</label>' +
+          '<input type="text" id="bkWebsite" name="website" tabindex="-1" autocomplete="off"></div>' +
+        '<label class="consent"><input type="checkbox" id="bkConsent"> <span>Согласен(на) на обработку персональных данных. ' +
+          '<a href="' + pageUrl('privacy', venue.id) + '" target="_blank" rel="noopener">Как мы их храним</a></span></label>' +
         '<div class="form-error" id="bookingError"></div>' +
         '<button class="btn" id="bookingSubmit">Отправить заявку</button>' +
       '</div>' +
@@ -919,6 +1060,78 @@ function createBookingModal(venue) {
   document.getElementById('bookingSubmit').addEventListener('click', function () {
     submitBooking(venue);
   });
+  /* Поставили галочку согласия — убираем напоминание о ней */
+  document.getElementById('bkConsent').addEventListener('change', function () {
+    if (this.checked) document.getElementById('bookingError').textContent = '';
+  });
+
+  /* Предупреждаем о депозите заранее, пока гость заполняет форму */
+  ['bkDate', 'bkTime', 'bkGuests'].forEach(function (id) {
+    document.getElementById(id).addEventListener('change', function () { updateDepositNote(venue); updateOfferNote(venue); });
+  });
+}
+
+/* Строка «к этой брони действует акция» */
+function updateOfferNote(venue) {
+  var box = document.getElementById('bookingOffer');
+  if (!box) return;
+  var o = bookingMode === 'waitlist' ? null
+        : offerFor(venue, document.getElementById('bkDate').value, document.getElementById('bkTime').value);
+  box.innerHTML = o ? '<b>' + esc(o.label) + '</b> ' + esc(o.note || '') : '';
+  box.style.display = o ? '' : 'none';
+}
+
+/* Защита формы от ботов и случайных повторов. Настоящие лимиты стоят
+   в базе (schema.sql, раздел 9) — здесь только первая линия. */
+var bookingOpenedAt = 0;
+function bookingSpamCheck() {
+  var hp = document.getElementById('bkWebsite');
+  if (hp && hp.value) return 'bot';                               // заполнено невидимое поле
+  if (Date.now() - bookingOpenedAt < 1500) return 'bot';          // форма отправлена быстрее, чем её можно прочитать
+  try {
+    var sent = (JSON.parse(localStorage.getItem('oryn.sent') || '[]')).filter(function (t) { return Date.now() - t < 3600000; });
+    if (sent.length >= 5) return 'many';                          // больше 5 заявок за час с одного устройства
+  } catch (e) {}
+  return '';
+}
+function bookingSpamMark() {
+  try {
+    var sent = (JSON.parse(localStorage.getItem('oryn.sent') || '[]')).filter(function (t) { return Date.now() - t < 3600000; });
+    sent.push(Date.now());
+    localStorage.setItem('oryn.sent', JSON.stringify(sent));
+  } catch (e) {}
+}
+
+/* Телефон заведения, если он вписан по-настоящему (а не шаблон «+7 (___) ___-__-__») */
+function venuePhone(venue) {
+  var tel = venue && venue.contacts && venue.contacts.phone;
+  return tel && onlyDigits(tel).length >= 10 ? tel : '';
+}
+
+/* Почему база не приняла заявку — человеческим языком */
+function bookingErrorText(err, venue) {
+  var tel = venuePhone(venue);
+  var call = tel ? ' Позвоните: ' + tel : '';
+  if (err && err.code === 'table_taken')  return 'Этот стол только что заняли на это время. Выберите другой стол или время.';
+  if (err && err.code === 'limit_phone')  return 'С этого номера уже есть несколько заявок на сегодня. Чтобы изменить бронь, свяжитесь с заведением.' + call;
+  if (err && err.code === 'limit_venue')  return 'Сейчас очень много заявок. Попробуйте через несколько минут.' + call;
+  if (err && err.code === 'no_consent')   return 'Отметьте согласие на обработку персональных данных';
+  return 'Не получилось отправить заявку. Проверьте интернет и попробуйте ещё раз' + (tel ? ' или позвоните: ' + tel : '');
+}
+
+function updateDepositNote(venue) {
+  if (bookingMode === 'waitlist') return;
+  var amount = depositFor(venue, {
+    date: document.getElementById('bkDate').value,
+    time: document.getElementById('bkTime').value,
+    guests: Number(document.getElementById('bkGuests').value),
+    tableId: bookingTable ? bookingTable.id : null
+  });
+  var box = document.getElementById('bookingDeposit');
+  box.innerHTML = amount
+    ? 'На это время нужен депозит <b>' + money(amount) + '</b>. Он войдёт в счёт, оплатить можно через Kaspi после заявки.'
+    : '';
+  box.style.display = amount ? '' : 'none';
 }
 
 /* Открыть форму. table — объект стола из venues.js или null (бронь без выбора стола).
@@ -926,6 +1139,8 @@ function createBookingModal(venue) {
    не вводил второй раз то, что уже выбрал на плане. */
 function openBooking(table, preset) {
   bookingTable = table;
+  bookingMode = 'table';
+  document.getElementById('bookingSubmit').textContent = 'Отправить заявку';
   bookingEvent = null;   // бронь под событие ставит openBookingForEvent после этой функции
   var venue = getVenue();
 
@@ -957,9 +1172,24 @@ function openBooking(table, preset) {
   document.getElementById('bookingError').textContent = '';
   document.getElementById('bookingForm').style.display = '';
   document.getElementById('bookingDone').style.display = 'none';
+  bookingOpenedAt = Date.now();
 
+  updateDepositNote(venue);
+  updateOfferNote(venue);
   document.getElementById('bookingOverlay').classList.add('open');
   document.body.classList.add('no-scroll');
+}
+
+/* Лист ожидания: та же форма, но без стола и без депозита.
+   Как только стол освободится, администратор напишет гостю в WhatsApp. */
+function openWaitlist(preset) {
+  openBooking(null, preset);
+  bookingMode = 'waitlist';
+  document.getElementById('bookingTitle').textContent = tr('wl.title');
+  document.getElementById('bookingSub').textContent = tr('wl.text');
+  document.getElementById('bookingSubmit').textContent = tr('wl.btn');
+  document.getElementById('bookingDeposit').style.display = 'none';
+  updateOfferNote(getVenue());
 }
 
 function closeBooking() {
@@ -985,6 +1215,8 @@ function submitBooking(venue) {
   if (date < todayISO())              return showError('Эта дата уже прошла');
   if (name.length < 2)                return showError('Введите имя');
   if (onlyDigits(phone).length < 10)  return showError('Введите телефон полностью');
+  var consent = document.getElementById('bkConsent');
+  if (consent && !consent.checked)    return showError('Отметьте согласие на обработку персональных данных');
 
   /* Если бронируют на сегодня — время не должно быть в прошлом */
   if (date === todayISO()) {
@@ -993,20 +1225,65 @@ function submitBooking(venue) {
     if (time < nowStr) return showError('Это время сегодня уже прошло');
   }
 
-  /* --- Заявка принята --- */
+  /* --- Собираем заявку --- */
   var booking = {
+    venueId: venue.id,
     venue: venue.name,
     table: bookingTable ? bookingTable.id : 'на усмотрение администратора',
     tableId: bookingTable ? bookingTable.id : null,
     date: date, time: time, guests: guests, name: name, phone: phone, note: note,
     event: bookingEvent ? bookingEvent.title : null,   // бронь под событие из афиши
-    createdAt: new Date().toISOString()
+    source: 'site',
+    channel: ORYN_CHANNEL,                    // откуда пришёл гость: instagram, 2gis, qr…
+    consentAt: new Date().toISOString()       // гость отметил согласие; точное время поставит база
   };
-  bookings.push(booking);
+  var offer = bookingMode === 'waitlist' ? null : offerFor(venue, date, time);
+  if (offer) booking.offer = offer.label;
+  var bday = document.getElementById('bkBirthday');
+  if (bday && bday.value) booking.birthday = bday.value;
+  if (bookingMode === 'waitlist') booking.status = 'waitlist';
 
-  /* Сюда позже встанет отправка на сервер:
-     fetch('/api/bookings', { method:'POST', body: JSON.stringify(booking) }) */
-  console.log('Новая заявка:', booking);
+  /* Депозит по правилам заведения: ждём оплату payWithinMin минут */
+  booking.deposit = bookingMode === 'waitlist' ? 0 : depositFor(venue, booking);
+  if (booking.deposit) {
+    booking.depositStatus = 'required';
+    booking.depositDue = new Date(Date.now() + ((venue.deposit.payWithinMin || 60) * 60000)).toISOString();
+  }
+
+  /* --- Антиспам: бот «получает» обычный экран успеха, но заявка никуда не уходит --- */
+  var spam = bookingSpamCheck();
+  if (spam === 'many') return showError(bookingErrorText({ code: 'limit_venue' }, venue));
+  if (spam === 'bot') { booking.id = 'x'; showBookingDone(venue, booking, true); return false; }
+
+  /* --- Отправка: в базу (или в демо-хранилище браузера), см. bookings-store.js --- */
+  var submitBtn = document.getElementById('bookingSubmit');
+  var submitText = submitBtn.textContent;
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Отправляем…';
+
+  var save = (typeof OrynStore !== 'undefined')
+    ? OrynStore.create(booking)
+    : Promise.resolve(Object.assign({ createdAt: new Date().toISOString() }, booking));
+
+  save.then(function (saved) {
+    booking.id = saved.id;
+    booking.createdAt = saved.createdAt;
+    bookings.push(booking);
+    bookingSpamMark();
+    showBookingDone(venue, booking);
+  }).catch(function (err) {
+    showError(bookingErrorText(err, venue));
+    if (err && err.code === 'table_taken' && typeof window.onBookingRejected === 'function') window.onBookingRejected(booking);
+  }).then(function () {
+    submitBtn.disabled = false;
+    submitBtn.textContent = bookingMode === 'waitlist' ? tr('wl.btn') : submitText;
+  });
+}
+
+/* Экран «Заявка принята» */
+function showBookingDone(venue, booking, silent) {
+  var date = booking.date, time = booking.time, guests = booking.guests;
+  var name = booking.name, phone = booking.phone, note = booking.note;
 
   document.getElementById('bookingSummary').innerHTML =
     '<div><b>Заведение:</b> ' + esc(venue.name) + '</div>' +
@@ -1016,17 +1293,39 @@ function submitBooking(venue) {
     '<div><b>Гостей:</b> ' + guests + '</div>' +
     '<div><b>Имя:</b> ' + esc(name) + '</div>' +
     '<div><b>Телефон:</b> ' + esc(phone) + '</div>' +
-    (note ? '<div><b>Пожелания:</b> ' + esc(note) + '</div>' : '');
+    (note ? '<div><b>Пожелания:</b> ' + esc(note) + '</div>' : '') +
+    (booking.offer ? '<div><b>Акция:</b> ' + esc(booking.offer) + '</div>' : '');
+
+  /* Депозит: как оплатить + ссылка на страницу брони, где виден статус оплаты */
+  var dep = document.getElementById('bookingDepositPay');
+  if (!dep) {
+    document.getElementById('bookingSummary').insertAdjacentHTML('afterend', '<div id="bookingDepositPay"></div>');
+    dep = document.getElementById('bookingDepositPay');
+  }
+  dep.innerHTML = booking.deposit
+    ? depositPayHtml(venue, booking) +
+      '<a class="link-more" href="' + siteUrl('booking', { id: venue.id, b: booking.id }) + '">Ваша бронь и статус оплаты</a>'
+    : '';
 
   /* Файл для календаря (.ics): гость одним нажатием добавляет бронь
      в Google / Apple / Outlook и получает напоминание за 2 часа */
   document.getElementById('bookingIcs').href = icsLink(venue, booking);
 
+  var doneTitle = document.querySelector('#bookingDone h2'), doneText = document.querySelector('#bookingDone p');
+  if (booking.status === 'waitlist') {
+    doneTitle.textContent = tr('wl.doneTitle');
+    doneText.textContent = tr('wl.doneText');
+  } else {
+    doneTitle.textContent = tr('bk.doneTitle');
+    doneText.textContent = tr('bk.doneText');
+  }
+  document.getElementById('bookingIcs').style.display = booking.status === 'waitlist' ? 'none' : '';
+
   document.getElementById('bookingForm').style.display = 'none';
   document.getElementById('bookingDone').style.display = '';
 
   /* Живая карта зала (если она есть на странице) сразу отмечает стол занятым */
-  if (typeof window.onBookingCreated === 'function') window.onBookingCreated(booking);
+  if (!silent && typeof window.onBookingCreated === 'function') window.onBookingCreated(booking);
 }
 
 
@@ -1739,7 +2038,7 @@ function initScrollReveal() {
 function initVenuePage(page) {
   var venue = getVenue();
 
-  var titles = { menu: ' — меню', owner: ' — кабинет владельца', hall: ' — карта зала' };
+  var titles = { menu: ' — меню', owner: ' — кабинет владельца', hall: ' — карта зала', banquet: ' — банкеты' };
   document.title = venue.name + (titles[page] || '');
 
   applyTheme(platform.theme);   // одна палитра на весь сайт

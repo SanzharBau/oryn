@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Оцените вечер</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Jost:wght@300;400;500&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="gx-body">
+
+  <!-- ==========================================================================
+       ОЦЕНКА ПОСЛЕ ВИЗИТА — ссылка из сообщения в WhatsApp
+       --------------------------------------------------------------------------
+       review.html?id=circus&b=<id брони>
+       4–5 звёзд: благодарим и просим оставить отзыв в 2ГИС.
+       1–3 звезды: просим рассказать, что пошло не так. Это уходит менеджеру
+       в Telegram, а не в интернет: есть шанс исправить, пока гость не ушёл
+       писать гневный отзыв.
+       ========================================================================== -->
+
+  <main class="gx">
+    <div class="gx-brand" id="gxVenue"></div>
+    <div class="gx-card" id="gxCard"></div>
+    <p class="gx-foot">Отзывы через <a href="index.html">Orын</a></p>
+  </main>
+
+  <script src="venues.js"></script>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="bookings-store.js"></script>
+  <script>
+    var venue = getVenue();
+    var bookingId = new URLSearchParams(location.search).get('b');
+    var card = document.getElementById('gxCard');
+    var booking = null, score = 0;
+    document.title = 'Оцените вечер — ' + venue.name;
+    document.getElementById('gxVenue').innerHTML =
+      '<b>' + esc(venue.name) + '</b><span>' + esc((venue.contacts && venue.contacts.address) || venue.location || '') + '</span>' + langSwitchHtml();
+
+    var WORDS = ['', 'Очень плохо', 'Плохо', 'Нормально', 'Хорошо', 'Отлично'];
+
+    function stars() {
+      var html = '<div class="gx-stars" role="radiogroup" aria-label="Оценка">';
+      for (var i = 1; i <= 5; i++) {
+        html += '<button type="button" class="gx-star' + (i <= score ? ' on' : '') + '" data-s="' + i + '" role="radio" aria-checked="' + (i === score) + '" aria-label="' + i + ' из 5">★</button>';
+      }
+      return html + '</div><div class="gx-score-word">' + (score ? WORDS[score] : '&nbsp;') + '</div>';
+    }
+
+    function ask() {
+      var hello = booking ? esc(booking.name) + ', спасибо, что пришли!' : 'Спасибо, что пришли!';
+      card.innerHTML = '<h1>Как вам вечер?</h1><p class="gx-muted">' + hello + ' Одно нажатие — и мы узнаем, всё ли было хорошо.</p>' + stars();
+      bindStars();
+    }
+
+    function bindStars() {
+      card.querySelectorAll('[data-s]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          score = Number(b.getAttribute('data-s'));
+          if (score >= 4) save('').then(happy);
+          else unhappy();
+        });
+      });
+    }
+
+    function save(text) {
+      if (!bookingId) return Promise.resolve();
+      return OrynStore.sendFeedback({ bookingId: bookingId, venueId: venue.id, score: score, text: text });
+    }
+
+    /* 4–5: просим поделиться в 2ГИС */
+    function happy() {
+      card.innerHTML = '<div class="gx-icon ok">♥</div><h1>Спасибо!</h1>' +
+        '<p class="gx-muted">Нам очень приятно. Если не сложно, напишите пару слов в 2ГИС — так нас находят новые гости.</p>' +
+        '<a class="btn btn-coral" href="' + esc(reviewLink2gis(venue)) + '" target="_blank" rel="noopener">Оставить отзыв в 2ГИС</a>' +
+        '<a class="btn btn-ghost" href="' + pageUrl('venue', venue.id) + '">Забронировать снова</a>';
+    }
+
+    /* 1–3: просим рассказать нам, а не интернету */
+    function unhappy() {
+      card.innerHTML = '<h1>Нам жаль</h1>' + stars() +
+        '<p class="gx-muted">Расскажите, что пошло не так. Это прочитает управляющий, не официант, и свяжется с вами.</p>' +
+        '<div class="field"><textarea id="gxText" rows="4" maxlength="1000" placeholder="Например: долго ждали горячее, было шумно…"></textarea></div>' +
+        '<button class="btn" type="button" id="gxSend">Отправить управляющему</button>';
+      bindStars();
+      document.getElementById('gxSend').addEventListener('click', function () {
+        var btn = this;
+        btn.disabled = true;
+        save(document.getElementById('gxText').value.trim()).then(function () {
+          card.innerHTML = '<div class="gx-icon">✓</div><h1>Спасибо, что рассказали</h1>' +
+            '<p class="gx-muted">Управляющий уже получил сообщение и свяжется с вами. Нам важно это исправить.</p>';
+        }).catch(function () {
+          btn.disabled = false;
+          card.insertAdjacentHTML('beforeend', '<div class="form-error">Не получилось отправить. Попробуйте ещё раз.</div>');
+        });
+      });
+    }
+
+    if (bookingId) {
+      OrynStore.guestGet(bookingId).then(function (b) { booking = b; ask(); }).catch(ask);
+    } else {
+      ask();
+    }
+  </script>
+</body>
+</html>
