@@ -222,3 +222,24 @@ begin
   return p;
 end $$;
 grant execute on function public.preorder_settings_put(text, jsonb) to authenticated;
+
+-- ОТЧЁТ ВЛАДЕЛЬЦУ за 30 дней: зачем платить подписку (заказы, выручка, неявки гостей)
+create or replace function public.preorder_staff_month(p_venue text) returns jsonb
+language plpgsql security definer set search_path = public, private as $$
+declare r jsonb;
+begin
+  if not private.is_staff(p_venue) then raise exception 'forbidden'; end if;
+  select jsonb_build_object(
+    'orders',   count(*) filter (where status <> 'cancelled' and status <> 'awaiting'),
+    'paid_sum', coalesce(sum((data->>'total')::numeric) filter (where paid and status <> 'cancelled'), 0),
+    'avg',      coalesce(round(avg((data->>'total')::numeric) filter (where status <> 'cancelled' and status <> 'awaiting')), 0),
+    'cancelled_by_guest', count(*) filter (where status = 'cancelled' and data->>'cancelledBy' = 'guest'),
+    'unpaid_timeout',     count(*) filter (where status = 'cancelled' and data->>'cancelledBy' = 'timeout'),
+    'repeat_phones', (select count(*) from (select data->>'phone' p from public.preorders
+         where venue_id = p_venue and created_at > now() - interval '30 days' and status <> 'cancelled'
+         group by 1 having count(*) > 1) t)
+  ) into r
+  from public.preorders where venue_id = p_venue and created_at > now() - interval '30 days';
+  return r;
+end $$;
+grant execute on function public.preorder_staff_month(text) to authenticated;

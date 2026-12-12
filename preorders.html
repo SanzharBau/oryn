@@ -422,6 +422,11 @@
       document.getElementById('timeline').style.height = (34 + Math.max(1, rows.length) * 22) + 'px';
     }
 
+    var monthStat = null;
+    function loadMonth() {
+      if (!Preorders.live || !Preorders.isStaff()) return;
+      OrynStore.rpcUser('preorder_staff_month', { p_venue: V }).then(function (m) { monthStat = m; }).catch(function () {});
+    }
     function renderStats(all) {
       var done = all.filter(function (o) { return o.status === 'picked' || o.status === 'ready'; });
       var onTime = done.filter(function (o) { return (o.doneAt || 0) <= o.readyAt + 30000; }).length;
@@ -435,6 +440,13 @@
         ['Готово к приходу', done.length ? Math.round(onTime / done.length * 100) + '%' : '—'],
         ['Ожидание на выдаче', waits.length ? (Math.round(waits[Math.floor(waits.length / 2)] * 10) / 10).toString().replace('.', ',') + ' мин' : '—']
       ];
+      var comm = Number(cfg.deliveryCommission) || 0.25;   // типичная комиссия Яндекс Еды / Wolt
+      kpis.push(['Не ушло агрегаторам (~' + Math.round(comm * 100) + '%)', money(Math.round(revenue * comm))]);
+      if (monthStat) {
+        kpis.push(['За 30 дней: заказов', String(monthStat.orders)]);
+        kpis.push(['За 30 дней: через Orын', money(Math.round(monthStat.paid_sum))]);
+        kpis.push(['Вернулись гости', String(monthStat.repeat_phones)]);
+      }
       document.getElementById('kpis').innerHTML = kpis.map(function (k) {
         return '<div class="kds-kpi"><span>' + k[0] + '</span><b>' + k[1] + '</b></div>';
       }).join('');
@@ -577,6 +589,7 @@
       setInterval(tick, 1000);
       if (Preorders.live) {
         Preorders.startSync(V);
+        loadMonth(); setInterval(loadMonth, 120000);
         /* Заказ пришёл с сервера после загрузки: сигнал и запись в «известные» */
         setInterval(function () {
           document.getElementById('preOffline').style.display = Preorders.isOnline() ? 'none' : 'block';
