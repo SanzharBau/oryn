@@ -45,24 +45,27 @@ declare
   cur public.preorders%rowtype;
   d jsonb := p - 'venueId';
   new_ready bigint;
+  new_status text;
 begin
   if v_id is null or v_venue is null or length(v_id) > 40 or length(v_venue) > 40 then
     raise exception 'bad order';
   end if;
-  if jsonb_array_length(coalesce(d->'items', '[]'::jsonb)) not between 1 and 60 then
-    raise exception 'bad items';
-  end if;
   select * into cur from public.preorders where id = v_id and venue_id = v_venue;
   if not found then
+    if jsonb_array_length(coalesce(d->'items', '[]'::jsonb)) not between 1 and 60 then
+      raise exception 'bad items';
+    end if;
     -- не больше 5 неоплаченных заказов с одного телефона за 10 минут
     if (select count(*) from public.preorders
          where venue_id = v_venue and status = 'awaiting'
            and data->>'phone' = d->>'phone' and created_at > now() - interval '10 minutes') >= 5 then
       raise exception 'too many';
     end if;
-    d := jsonb_set(jsonb_set(d, '{status}', '"awaiting"'), '{paid}', 'false');
+    -- оплата на кассе при выдаче: сразу в очередь; Kaspi: ждёт счёта и подтверждения кассира
+    new_status := case when d->>'payment' = 'pickup' then 'scheduled' else 'awaiting' end;
+    d := jsonb_set(jsonb_set(d, '{status}', to_jsonb(new_status)), '{paid}', 'false');
     d := d - 'refund' - 'paidAt' - 'invoiced' - 'kitchenLive';
-    insert into public.preorders (id, venue_id, data, status, paid) values (v_id, v_venue, d, 'awaiting', false);
+    insert into public.preorders (id, venue_id, data, status, paid) values (v_id, v_venue, d, new_status, false);
     return d;
   end if;
   -- существующий заказ: гость может только опоздать, отметить «на месте»,
@@ -194,3 +197,28 @@ do $$ begin
 exception when others then
   raise notice 'pg_cron не включён: повторы Telegram не будут работать (%)', sqlerrm;
 end $$;
+
+
+-- НАСТРОЙКИ КАФЕ (пауза приёма, «завал на кухне»): гость должен их видеть
+create table if not exists public.preorder_settings (
+  venue_id text primary key,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+alter table public.preorder_settings enable row level security;
+
+create or replace function public.preorder_settings_get(p_venue text) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce((select data from public.preorder_settings where venue_id = p_venue), '{}'::jsonb)
+$$;
+grant execute on function public.preorder_settings_get(text) to anon, authenticated;
+
+create or replace function public.preorder_settings_put(p_venue text, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, private as $$
+begin
+  if not private.is_staff(p_venue) then raise exception 'forbidden'; end if;
+  insert into public.preorder_settings (venue_id, data) values (p_venue, p)
+  on conflict (venue_id) do update set data = excluded.data, updated_at = now();
+  return p;
+end $$;
+grant execute on function public.preorder_settings_put(text, jsonb) to authenticated;

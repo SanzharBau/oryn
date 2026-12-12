@@ -121,7 +121,7 @@ var Order = (function () {
   function settle(o) {
     if (!o || o.status !== 'awaiting') return o;
     var now = Date.now();
-    if (!o.kitchenLive && now - o.createdAt > 8000) return Preorders.markPaid(venue.id, o.id);
+    if (!Preorders.live && !o.kitchenLive && now - o.createdAt > 8000) return Preorders.markPaid(venue.id, o.id);
     if (o.payDue && now > o.payDue) return Preorders.cancel(venue.id, o.id, 'timeout');
     return o;
   }
@@ -194,7 +194,7 @@ var Order = (function () {
 
   function renderCheckout(error) {
     var s = shop();
-    var pays = cfg.payments || ['kaspi', 'card'];
+    var pays = (cfg.payments || ['kaspi', 'card']).filter(function (p) { return !(Preorders.live && p === 'card'); }); // карта-демо в рабочем режиме не нужна
     if (!payment || pays.indexOf(payment) === -1) payment = pays[0];
     var saved = load('guest', {});
     var isAt = typeof pickup === 'string' && pickup.indexOf('at:') === 0;
@@ -268,7 +268,7 @@ var Order = (function () {
         (payment === 'pickup' ? 'Отправить заказ · ' : payment === 'kaspi' ? 'Заказать · счёт Kaspi на ' : 'Оплатить ') + money(total()) + '</button>' +
       '<div class="ord-demo">' + (payment === 'kaspi'
         ? 'Оплата идёт напрямую кафе через Kaspi. Кухня начнёт только после оплаты.'
-        : 'Демо: деньги не списываются.') + '</div>';
+        : (Preorders.live ? 'Заказ уйдёт на кухню. Оплата на кассе при получении.' : 'Демо: деньги не списываются.')) + '</div>';
 
     body.querySelectorAll('[data-minus]').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -555,6 +555,7 @@ var Order = (function () {
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && overlay.classList.contains('open')) close(); });
 
     renderBar();
+    Preorders.startSync(venue.id);
     var o = activeOrder();
     if (o) lastSeen[o.id] = Preorders.effectiveStatus(o);
     Preorders.onChange(venue.id, watch);      // кафе нажало «Начали» / «Готово» в другой вкладке

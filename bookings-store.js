@@ -765,6 +765,11 @@ var OrynStore = (function () {
   }
 
   return {
+    rpcUser: function (n, a) { return userRpc(n, a); },
+    rpcAnon: function (n, a) {
+      return fetch(BASE + '/rest/v1/rpc/' + n, { method: 'POST', headers: headers(false), body: JSON.stringify(a || {}) })
+        .then(function (r) { if (!r.ok) throw new Error('rpc ' + n + ' ' + r.status); return r.json(); });
+    },
     myRole: myRole, logAction: logAction, auditList: auditList, eraseGuest: eraseGuest, listRange: listRange,
     cleanChannel: cleanChannel, idleHours: IDLE_HOURS,
     live: LIVE, ACTIVE: ACTIVE,

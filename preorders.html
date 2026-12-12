@@ -99,10 +99,24 @@
     <div class="kds-kpis pre-kpis" id="kpis"></div>
   </section>
 
+  <div class="pre-login" id="preLogin" hidden style="position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;padding:16px">
+    <div style="background:var(--card,#1c1c1c);color:inherit;border-radius:16px;padding:24px;max-width:340px;width:100%">
+      <b style="font-size:18px">Вход для сотрудников</b>
+      <p style="opacity:.7;font-size:14px;margin:8px 0 14px">Экран заказов видит только персонал заведения.</p>
+      <input id="preEmail" type="email" autocomplete="username" placeholder="Почта" style="width:100%;padding:12px;margin-bottom:8px;border-radius:10px;border:1px solid #555;background:transparent;color:inherit">
+      <input id="prePass" type="password" autocomplete="current-password" placeholder="Пароль" style="width:100%;padding:12px;margin-bottom:8px;border-radius:10px;border:1px solid #555;background:transparent;color:inherit">
+      <div id="preLoginErr" style="color:#ff7a7a;min-height:20px;font-size:14px"></div>
+      <button type="button" class="btn" id="preLoginBtn" style="width:100%">Войти</button>
+    </div>
+  </div>
+  <div id="preOffline" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:40;background:#b3261e;color:#fff;text-align:center;padding:8px;font-size:14px">Нет связи с сервером. Новые заказы могут не отображаться, проверьте интернет.</div>
+
   <div class="pre-toast" id="toast" role="status"></div>
 
   <script src="venues.js"></script>
   <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="bookings-store.js"></script>
   <script src="preorders.js"></script>
   <script>
     var venue = getVenue();
@@ -196,7 +210,7 @@
       render();
     }
 
-    if (!Preorders.list(V).some(function (o) { return o.demo; })) seed();
+    if (!Preorders.live && !Preorders.list(V).some(function (o) { return o.demo; })) seed();
 
 
     /* ------------------------------------------------------------------------
@@ -232,6 +246,7 @@
       b.addEventListener('click', function () { Preorders.setSettings(V, { holdMin: Number(b.getAttribute('data-hold')) }); renderControls(); render(); });
     });
     document.getElementById('ctlTest').addEventListener('click', testOrder);
+    if (Preorders.live) document.getElementById('ctlTest').style.display = 'none';
 
 
     /* ------------------------------------------------------------------------
@@ -553,12 +568,37 @@
       toastTimer = setTimeout(function () { el.classList.remove('show'); }, 5000);
     }
 
-    diff();
-    Preorders.list(V).forEach(function (o) { if (Date.now() >= Preorders.startAt(o)) alerted[o.id] = true; });
-    renderControls();
-    render();
-    booted = true;
-    setInterval(tick, 1000);
+    function boot() {
+      diff();
+      Preorders.list(V).forEach(function (o) { if (Date.now() >= Preorders.startAt(o)) alerted[o.id] = true; });
+      renderControls();
+      render();
+      booted = true;
+      setInterval(tick, 1000);
+      if (Preorders.live) {
+        Preorders.startSync(V);
+        /* Заказ пришёл с сервера после загрузки: сигнал и запись в «известные» */
+        setInterval(function () {
+          document.getElementById('preOffline').style.display = Preorders.isOnline() ? 'none' : 'block';
+        }, 3000);
+      }
+    }
+
+    if (Preorders.live && !OrynStore.signedIn()) {
+      var box = document.getElementById('preLogin');
+      box.hidden = false; box.style.display = 'flex';
+      var fails = 0, lockedUntil = 0;
+      document.getElementById('preLoginBtn').addEventListener('click', function () {
+        var err = document.getElementById('preLoginErr');
+        err.textContent = '';
+        if (Date.now() < lockedUntil) { err.textContent = 'Слишком много попыток. Подождите минуту.'; return; }
+        OrynStore.signIn(document.getElementById('preEmail').value.trim(), document.getElementById('prePass').value)
+          .then(function () { box.style.display = 'none'; document.getElementById('prePass').value = ''; boot(); })
+          .catch(function (e) { fails++; if (fails >= 5) { fails = 0; lockedUntil = Date.now() + 60000; } err.textContent = e.message; });
+      });
+    } else {
+      boot();
+    }
   </script>
 </body>
 </html>
