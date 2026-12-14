@@ -31,7 +31,39 @@
 var OrynStore = (function () {
 
   var cfg = (typeof ORYN_BACKEND !== 'undefined' && ORYN_BACKEND) || {};
-  var LIVE = !!(cfg.supabaseUrl && cfg.anonKey);
+  /* Демо-режим при заполненном config.js. Без него после подключения базы
+     экраны хостес/кафе/гостей сразу просят вход, и показать продукт на
+     встрече нечем. Демо включается, если:
+       • в адресе ?demo=1 (запоминается до закрытия вкладки, ?demo=0 — выйти);
+       • открыто заведение из cfg.demoVenues (по умолчанию список пуст, чтобы
+         circus/doner можно было проверять с настоящей базой по docs/backend-setup.md).
+     В демо всё хранится в localStorage этого браузера, в базу ничего не уходит. */
+  var DEMO_VENUES = cfg.demoVenues || [];
+  var FORCE_DEMO = (function () {
+    try {
+      var q = new URLSearchParams(location.search);
+      if (q.get('demo') === '0') sessionStorage.removeItem('oryn.demo');
+      if (q.get('demo') === '1') sessionStorage.setItem('oryn.demo', '1');
+      if (sessionStorage.getItem('oryn.demo') === '1') return true;
+      return !!(q.get('id') && DEMO_VENUES.indexOf(q.get('id')) >= 0);
+    } catch (e) { return false; }
+  })();
+  var LIVE = !!(cfg.supabaseUrl && cfg.anonKey) && !FORCE_DEMO;
+
+  /* На экранах входа — ссылка «Показать демо без входа». */
+  if (cfg.supabaseUrl && cfg.anonKey && !FORCE_DEMO && typeof document !== 'undefined') {
+    document.addEventListener('DOMContentLoaded', function () {
+      var btns = document.querySelectorAll('[id$="LoginBtn"]');
+      Array.prototype.forEach.call(btns, function (b) {
+        var a = document.createElement('a');
+        var q = new URLSearchParams(location.search); q.set('demo', '1');
+        a.href = location.pathname + '?' + q.toString();
+        a.textContent = 'Показать демо без входа';
+        a.style.cssText = 'display:block;margin-top:10px;font-size:14px;text-align:center';
+        b.insertAdjacentElement('afterend', a);
+      });
+    });
+  }
   var BASE = LIVE ? cfg.supabaseUrl.replace(/\/+$/, '') : '';
 
   var DEMO_KEY = 'oryn.bookings.v1';
