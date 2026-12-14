@@ -143,6 +143,9 @@ var Preorders = (function () {
           write(settingsKey(venueId), st); listeners.forEach(function (fn) { fn(); });
         }
       }));
+      jobs.push(OrynStore.rpcAnon('preorder_slots', { p_venue: venueId }).then(function (times) {
+        if (JSON.stringify(times) !== JSON.stringify(slotTimes[venueId])) { slotTimes[venueId] = times || []; listeners.forEach(function (fn) { fn(); }); }
+      }));
     }
     return Promise.all(jobs.map(function (j) { return j.catch(function () { online = false; }); }));
   }
@@ -230,8 +233,45 @@ var Preorders = (function () {
 
   /* Настройки кафе. Меняются на экране предзаказов, читаются в меню гостя. */
   function settings(venueId) {
-    return Object.assign({ paused: false, busyMin: 0, holdMin: 15, sound: true }, read(settingsKey(venueId), {}));
+    return Object.assign({ paused: false, busyMin: 0, holdMin: 15, sound: true, slotCap: 0, stop: [] }, read(settingsKey(venueId), {}));
   }
+  /* Блюдо на стопе по настройке кафе (кроме того, что помечено в меню) */
+  function isStopped(venueId, name) {
+    return (settings(venueId).stop || []).indexOf(name) !== -1;
+  }
+
+  /* ---------- СЛОТЫ: сколько заказов приходится на каждые 10 минут ----------
+     Кафе задаёт лимит (slotCap). Пока слот полон, гость выбирает другое время.
+     Гость чужие заказы не видит, поэтому сервер отдаёт ему только времена
+     прихода (preorder_slots); сам лимит сервер проверяет и при оформлении. */
+  var SLOT_MS = 10 * 60000;
+  var slotTimes = {};      // venueId -> [readyAt…] с сервера
+  function slotKey(ts) { return Math.floor(ts / SLOT_MS); }
+  function activeTimes(venueId) {
+    var local = read(storeKey(venueId), []).filter(function (o) {
+      if (LIVE && o.demo) return false;
+      return o.status === 'awaiting' || o.status === 'scheduled' || o.status === 'cooking';
+    }).map(function (o) { return o.readyAt; });
+    if (!LIVE || isStaff()) return local;
+    return (slotTimes[venueId] || []).concat(local.filter(function (t) { return (slotTimes[venueId] || []).indexOf(t) === -1; }));
+  }
+  function slotLoad(venueId, ts) {
+    var k = slotKey(ts);
+    return activeTimes(venueId).filter(function (t) { return slotKey(t) === k; }).length;
+  }
+  function slotFull(venueId, ts) {
+    var cap = Number(settings(venueId).slotCap) || 0;
+    return cap > 0 && slotLoad(venueId, ts) >= cap;
+  }
+  /* Ближайшее время не раньше ts, где в слоте есть место (ищем до 2 часов) */
+  function nextFree(venueId, ts) {
+    for (var i = 0; i < 12; i++) {
+      var t = ts + i * SLOT_MS;
+      if (!slotFull(venueId, t)) return t;
+    }
+    return ts;
+  }
+
   function setSettings(venueId, patch) {
     var s = Object.assign(settings(venueId), patch);
     write(settingsKey(venueId), s);
@@ -313,7 +353,8 @@ var Preorders = (function () {
     PACK_MIN: PACK_MIN, STATUS: STATUS, TITLES: TITLES,
     list: list, get: get, upsert: upsert, update: update, saveAll: saveAll,
     markPaid: markPaid, cancel: cancel, canCancel: canCancel,
-    settings: settings, setSettings: setSettings,
+    settings: settings, setSettings: setSettings, isStopped: isStopped,
+    slotFull: slotFull, slotLoad: slotLoad, nextFree: nextFree, SLOT_MS: SLOT_MS,
     startAt: startAt, effectiveStatus: effectiveStatus,
     live: LIVE, isStaff: isStaff, sync: sync, startSync: startSync, isOnline: function () { return online; },
     onChange: onChange, clock: clock, beep: beep, notify: notify, askNotify: askNotify

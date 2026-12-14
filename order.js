@@ -64,6 +64,30 @@ var Order = (function () {
   function qtyOf(name) { var i = cart.filter(function (x) { return x.name === name; })[0]; return i ? i.qty : 0; }
   function shop() { return Preorders.settings(venue.id); }
 
+  /* Стоп-лист: блюдо, которого нет сегодня — по меню или по кнопке на экране кафе */
+  function isStopped(name) {
+    var d = findDish(name);
+    return !!(d && d._stop0) || Preorders.isStopped(venue.id, name);
+  }
+  function applyStop() {
+    venue.menu.forEach(function (sec) {
+      sec.items.forEach(function (d) {
+        if (d._stop0 === undefined) d._stop0 = !!d.stop;
+        d.stop = d._stop0 || Preorders.isStopped(venue.id, d.name);
+      });
+    });
+  }
+
+  /* Часы работы: order.hours = { from: '09:00', to: '02:00' } (может переходить за полночь) */
+  function toMin(hm) { var p = String(hm).split(':'); return Number(p[0]) * 60 + Number(p[1] || 0); }
+  function isOpenAt(ts) {
+    if (!cfg.hours) return true;
+    var d = new Date(ts), m = d.getHours() * 60 + d.getMinutes();
+    var a = toMin(cfg.hours.from), b = toMin(cfg.hours.to);
+    return a <= b ? (m >= a && m < b) : (m >= a || m < b);
+  }
+  function hoursText() { return cfg.hours ? 'с ' + cfg.hours.from + ' до ' + cfg.hours.to : ''; }
+
   /* Сколько готовить: самое долгое блюдо в заказе (но не меньше prepMin)
      плюс «завал на кухне», если кафе его включило на своём экране. */
   function prepTime() {
@@ -75,7 +99,11 @@ var Order = (function () {
 
   /* Выбор гостя → минуты от «сейчас» до прихода */
   function pickupMinutes(p) {
-    if (p === 'asap') return soonest();
+    if (p === 'asap') {
+      /* Ближайшее время, когда в слоте есть место: если «сейчас» занято, предложим чуть позже */
+      var t0 = Date.now() + soonest() * 60000;
+      return Math.round((Preorders.nextFree(venue.id, t0) - Date.now()) / 60000);
+    }
     if (typeof p === 'string' && p.indexOf('at:') === 0) {
       var hm = p.slice(3).split(':'), d = new Date();
       d.setHours(Number(hm[0]), Number(hm[1]), 0, 0);
@@ -145,6 +173,13 @@ var Order = (function () {
           : st === 'ready' ? 'готов, ждёт вас' : st === 'cooking' ? 'готовится, будет к ' + clock(o.readyAt)
           : 'старт готовки в ' + clock(Preorders.startAt(o)) + ', к ' + clock(o.readyAt)) + '</span>' +
         '<span class="ord-bar-go">Статус</span>';
+    } else if (repeatable().length) {
+      var rep = repeatable();
+      bar.classList.add('open', 'status');
+      document.body.classList.add('has-cart');
+      bar.innerHTML = '<span class="ord-bar-info"><b>Повторить прошлый заказ</b> · ' + rep.map(function (i) { return i.qty + '× ' + esc(i.name); }).join(', ') + '</span>' +
+        '<span class="ord-bar-sum">' + money(rep.reduce(function (sum, i) { return sum + i.qty * priceNum(i.price); }, 0)) + '</span>' +
+        '<span class="ord-bar-go">Заказать</span>';
     } else {
       bar.innerHTML = '';
     }
@@ -167,22 +202,42 @@ var Order = (function () {
      ------------------------------------------------------------------------ */
   var overlay, body;
 
+  /* Прошлый заказ → корзина (по сегодняшнему меню и ценам, без блюд на стопе) */
+  function repeatable() {
+    return load('history', []).filter(function (i) { var d = findDish(i.name); return d && !d.stop; })
+      .map(function (i) { var d = findDish(i.name); return { name: i.name, price: d.price, qty: i.qty }; });
+  }
+  function repeatLast() {
+    cart = repeatable();
+    changed();
+    if (cart.length) { renderCheckout(); show(); }
+  }
+
   function open() {
-    if (!cart.length) { var o = activeOrder(); if (o) { renderStatus(o.id); show(); } return; }
+    if (!cart.length) {
+      var o = activeOrder();
+      if (o) { renderStatus(o.id); show(); } else repeatLast();
+      return;
+    }
     renderCheckout();
     show();
   }
   function show() { overlay.classList.add('open'); document.body.classList.add('no-scroll'); }
-  function close() { overlay.classList.remove('open'); document.body.classList.remove('no-scroll'); }
+  function close() { view = ''; overlay.classList.remove('open'); document.body.classList.remove('no-scroll'); }
 
   function pickupOptions() {
     var first = soonest();
     var list = [{ v: 'asap', t: 'Как можно скорее' }];
     [15, 20, 30, 45].forEach(function (m) { if (m > first + 2) list.push({ v: m, t: 'Буду через ' + m + ' мин' }); });
     return list.map(function (o) {
-      o.s = 'к ' + clock(Date.now() + pickupMinutes(o.v) * 60000);
+      var at = Date.now() + pickupMinutes(o.v) * 60000;
+      o.s = 'к ' + clock(at);
+      o.full = Preorders.slotFull(venue.id, at);
+      o.closed = !isOpenAt(at);
+      if (o.full) o.s = 'занято';
+      if (o.closed) o.s = 'закрыто';
       return o;
-    });
+    }).filter(function (o) { return !o.closed || o.v === 'asap'; });
   }
 
   /* Ближайшее «красивое» время для поля «К точному времени» */
@@ -192,7 +247,9 @@ var Order = (function () {
     return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   }
 
+  var view = '';           // что сейчас в окне: 'checkout' | 'status' | ''
   function renderCheckout(error) {
+    view = 'checkout';
     var s = shop();
     var pays = (cfg.payments || ['kaspi', 'card']).filter(function (p) { return !(Preorders.live && p === 'card'); }); // карта-демо в рабочем режиме не нужна
     if (!payment || pays.indexOf(payment) === -1) payment = pays[0];
@@ -204,11 +261,21 @@ var Order = (function () {
     var startsNow = start - Date.now() < 60000;
     var hold = s.holdMin || cfg.holdMin || 15;
 
+    /* Что мешает оформить: блюдо на стопе, слот занят, кафе закрыто */
+    var stopped = cart.filter(function (i) { return isStopped(i.name); });
+    var slotBusy = Preorders.slotFull(venue.id, arrive);
+    var free = slotBusy ? Preorders.nextFree(venue.id, arrive) : arrive;
+    var closed = !isOpenAt(arrive);
+    var blocked = s.paused || stopped.length > 0 || slotBusy || closed;
+    var upsell = (cfg.upsell || []).filter(function (n) { return !qtyOf(n) && findDish(n) && !isStopped(n); }).slice(0, 3);
+
     body.innerHTML =
       '<h2>Заказ навынос</h2>' +
       '<div class="modal-sub">' + esc(venue.name) + ' · ' + esc((venue.contacts || {}).address || venue.location) + '</div>' +
 
       (s.paused ? '<div class="ord-paused">Сейчас кафе не принимает предзаказы — большая очередь на месте. Попробуйте через 10–15 минут.</div>' : '') +
+      (stopped.length ? '<div class="ord-paused">Сегодня этого нет: ' + stopped.map(function (i) { return esc(i.name); }).join(', ') + '. Уберите из заказа, чтобы продолжить.' +
+        '<button type="button" class="ord-fix" data-dropstop="1">Убрать из заказа</button></div>' : '') +
 
       '<div class="ord-items">' + cart.map(function (i) {
         return '<div class="ord-item">' +
@@ -221,15 +288,23 @@ var Order = (function () {
             '<div class="ord-item-sum">' + money(i.qty * priceNum(i.price)) + '</div>' +
           '</div>';
       }).join('') + '</div>' +
+      (upsell.length ? '<div class="ord-label">Добавить к заказу</div><div class="ord-upsell">' + upsell.map(function (n) {
+        var d = findDish(n);
+        return '<button type="button" class="ord-chip" data-add="' + esc(n) + '">+ ' + esc(n) + '<small>' + esc(d.price) + '</small></button>';
+      }).join('') + '</div>' : '') +
 
       '<div class="ord-label">Когда будете в кафе</div>' +
       '<div class="ord-options">' + pickupOptions().map(function (o) {
-        return '<button type="button" class="ord-opt' + (String(o.v) === String(pickup) ? ' on' : '') + '" data-pickup="' + o.v + '">' +
+        return '<button type="button" class="ord-opt' + (String(o.v) === String(pickup) ? ' on' : '') + (o.full || o.closed ? ' off' : '') + '" data-pickup="' + o.v + '"' + (o.full || o.closed ? ' disabled' : '') + '>' +
           o.t + '<small>' + o.s + '</small></button>';
       }).join('') +
         '<label class="ord-opt ord-at' + (isAt ? ' on' : '') + '">К точному времени' +
           '<input type="time" id="ordAt" value="' + (isAt ? pickup.slice(3) : defaultAt()) + '" step="300"></label>' +
       '</div>' +
+
+      (slotBusy ? '<div class="ord-paused">На ' + clock(arrive) + ' все места заняты. Ближайшее свободное время — <b>' + clock(free) + '</b>.' +
+        '<button type="button" class="ord-fix" data-useat="' + clock(free) + '">Выбрать ' + clock(free) + '</button></div>' : '') +
+      (closed ? '<div class="ord-paused">К ' + clock(arrive) + ' кафе закрыто. Работаем ' + hoursText() + '. Выберите другое время.</div>' : '') +
 
       /* Главное объяснение: когда кухня начнёт и почему еда будет горячей */
       '<div class="ord-plan">' +
@@ -264,7 +339,7 @@ var Order = (function () {
       '</ul></div>') +
 
       '<div class="form-error" id="ordError">' + (error ? esc(error) : '') + '</div>' +
-      '<button class="btn ord-submit" type="button" id="ordSubmit"' + (s.paused ? ' disabled' : '') + '>' +
+      '<button class="btn ord-submit" type="button" id="ordSubmit"' + (blocked ? ' disabled' : '') + '>' +
         (payment === 'pickup' ? 'Отправить заказ · ' : payment === 'kaspi' ? 'Заказать · счёт Kaspi на ' : 'Оплатить ') + money(total()) + '</button>' +
       '<div class="ord-demo">' + (payment === 'kaspi'
         ? 'Оплата идёт напрямую кафе через Kaspi. Кухня начнёт только после оплаты.'
@@ -286,6 +361,20 @@ var Order = (function () {
     function useAt() { if (at.value) { pickup = 'at:' + at.value; keepFields(); renderCheckout(); } }
     at.addEventListener('change', useAt);
     at.addEventListener('click', function () { if (!isAt) useAt(); });
+    body.querySelectorAll('[data-add]').forEach(function (b) {
+      b.addEventListener('click', function () { keepFields(); add(findDish(b.getAttribute('data-add'))); renderCheckout(); });
+    });
+    body.querySelectorAll('[data-dropstop]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        keepFields();
+        cart = cart.filter(function (i) { return !isStopped(i.name); });
+        changed();
+        if (cart.length) renderCheckout(); else close();
+      });
+    });
+    body.querySelectorAll('[data-useat]').forEach(function (b) {
+      b.addEventListener('click', function () { pickup = 'at:' + b.getAttribute('data-useat'); keepFields(); renderCheckout(); });
+    });
     body.querySelectorAll('[data-pay]').forEach(function (b) {
       b.addEventListener('click', function () { payment = b.getAttribute('data-pay'); keepFields(); renderCheckout(); });
     });
@@ -306,7 +395,11 @@ var Order = (function () {
     var err = document.getElementById('ordError');
     if (name.length < 2) { err.textContent = 'Введите имя'; return; }
     if (String(phone).replace(/\D/g, '').length < 10) { err.textContent = 'Введите телефон полностью'; return; }
+    var at0 = Date.now() + pickupMinutes(pickup) * 60000;
     save('guest', { name: name, phone: phone });
+    if (cart.some(function (i) { return isStopped(i.name); }) || Preorders.slotFull(venue.id, at0) || !isOpenAt(at0) || shop().paused) {
+      save('note', note); renderCheckout(); return;     // что-то изменилось, пока гость вводил данные
+    }
     Preorders.askNotify();   // спросим разрешение сейчас, пока гость нажал кнопку
 
     var btn = document.getElementById('ordSubmit');
@@ -325,6 +418,7 @@ var Order = (function () {
         payment: payment, paid: payment === 'card',
         createdAt: now, readyAt: now + mins * 60000, prep: prepTime(),
         wish: pickup === 'asap' ? 'asap' : 'eta',
+        code: pickupCode(),
         status: 'scheduled'
       };
       if (token) order.humanToken = token;   // сервер проверит у Cloudflare и не сохранит
@@ -333,6 +427,7 @@ var Order = (function () {
       order.log = [{ status: order.status, at: now }];
       Preorders.upsert(venue.id, order);
       save('last', order.id);
+      save('history', cart.map(function (i) { return { name: i.name, qty: i.qty }; }));   // для «Повторить прошлый заказ»
       save('note', '');
       cart = [];
       pickup = 'asap';
@@ -341,6 +436,14 @@ var Order = (function () {
       /* В рабочей версии: POST /api/orders → экран кафе + SMS/WhatsApp гостю */
       renderStatus(order.id);
     }); });
+  }
+
+  /* Код выдачи: 4 цифры. Гость называет его на кассе, кафе видит такой же у заказа. */
+  function pickupCode() {
+    try {
+      var a = new Uint32Array(1); crypto.getRandomValues(a);
+      return String(1000 + a[0] % 9000);
+    } catch (e) { return String(1000 + Math.floor(Math.random() * 9000)); }
   }
 
   /* Kaspi: оплату подтверждает кафе (Preorders.markPaid), здесь только отправка.
@@ -357,6 +460,7 @@ var Order = (function () {
   var timer = null, shownId = null;
 
   function renderStatus(id) {
+    view = 'status';
     shownId = id;
     clearInterval(timer);
     draw();
@@ -408,6 +512,7 @@ var Order = (function () {
         '<div class="ord-num-label">Номер заказа</div>' +
         '<div class="ord-num">' + esc(order.number) + '</div>' +
         '<div class="ord-ready">' + headline + '</div>' +
+        (order.code && st !== 'picked' ? '<div class="ord-code"><span>Код выдачи</span><b>' + esc(order.code) + '</b></div>' : '') +
         '<div class="ord-progress"><span style="width:' + Math.round(progress * 100) + '%"></span></div>' +
         '<ol class="ord-steps">' +
           step(true, order.paid ? 'Оплачен' : 'Принят') +
@@ -485,6 +590,10 @@ var Order = (function () {
       menu_missing: 'Это заведение пока не принимает заказы через сайт.',
       bad_qty:      'Слишком большое количество одного блюда. Уменьшите и попробуйте снова.',
       limit_venue:  'Сейчас очень много заказов. Попробуйте через несколько минут.',
+      paused:       'Кафе временно не принимает предзаказы — большая очередь на месте. Попробуйте через 10–15 минут.',
+      item_stopped: 'Одно из блюд только что закончилось. Откройте меню и соберите заказ заново.',
+      slot_full:    'На это время только что заняли последнее место. Выберите другое время.',
+      bad_time:     'Это время слишком далеко. Выберите время в ближайшие сутки.',
       limit_phone:  'С этого номера уже несколько неоплаченных заказов. Подождите пару минут.'
     }[order.rejected] || 'Заказ не отправлен. Попробуйте ещё раз.';
     body.innerHTML = '<div class="ord-status">' +
@@ -534,7 +643,18 @@ var Order = (function () {
 
   /* Уведомления гостю, даже если окно свёрнуто: «начали готовить», «готово» */
   var lastSeen = {};
+  var rulesSig = '';
   function watch() {
+    applyStop();
+    listeners.forEach(function (fn) { fn(); });     // меню перерисует «Нет в наличии»
+    /* Кафе поставило паузу, блюдо на стоп или заняли слот, пока гость собирает заказ */
+    var sig = JSON.stringify([shop().paused, shop().stop, shop().slotCap, shop().busyMin,
+      Preorders.slotFull(venue.id, Date.now() + pickupMinutes(pickup) * 60000)]);
+    if (sig !== rulesSig) {
+      var first = rulesSig === '';
+      rulesSig = sig;
+      if (!first && view === 'checkout' && overlay.classList.contains('open') && cart.length) { keepFields(); renderCheckout(); }
+    }
     var o = activeOrder();
     renderBar();
     if (!o) return;
@@ -557,6 +677,7 @@ var Order = (function () {
     venue = v;
     cfg = v.order || {};
     if (!cfg.takeaway) return false;
+    applyStop();
     cart = load('cart', []).filter(function (i) { var d = findDish(i.name); return d && !d.stop; });
 
     bar = document.createElement('button');
@@ -590,6 +711,7 @@ var Order = (function () {
     add: add,
     open: open,
     qtyOf: qtyOf,
+    isStopped: isStopped,
     setQty: setQty,
     onChange: function (fn) { listeners.push(fn); },
     enabled: function () { return !!(cfg && cfg.takeaway); }
