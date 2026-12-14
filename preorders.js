@@ -66,7 +66,7 @@ var Preorders = (function () {
   function isStaff() { return LIVE && OrynStore.signedIn() && !!localStorage.getItem('oryn.auth.v1'); }
 
   function pushOrder(venueId, o) {
-    if (o.demo) return;                      // демо-заказы в базу не попадают
+    if (o.demo || o.rejected) return;        // демо-заказы и отклонённые сервером в базу не уходят
     var json = JSON.stringify(o);
     if (pushed[o.id] === json || inflight[o.id]) return;
     inflight[o.id] = true;
@@ -76,7 +76,18 @@ var Preorders = (function () {
     call.then(function (srv) {
       online = true;
       if (srv && srv.id) { pushed[o.id] = JSON.stringify(srv); mergeOne(venueId, srv); }
-    }).catch(function () { online = false; }).then(function () {
+    }).catch(function (e) {
+      /* Сервер отказал по правилам (бот, заведение не подключено, блюда нет в меню):
+         повторять бесполезно. Помечаем заказ, чтобы экран гостя показал причину. */
+      var m = /oryn_(\w+)|too many|bad items/.exec(String(e && e.message || ''));
+      if (m && !isStaff()) {
+        var all = read(storeKey(venueId), []);
+        all.forEach(function (x) { if (x.id === o.id) { x.rejected = m[1] || 'limit_phone'; delete x.humanToken; } });
+        write(storeKey(venueId), all);
+        pushed[o.id] = JSON.stringify(o);   // больше не отправляем
+        listeners.forEach(function (fn) { fn(); });
+      } else online = false;
+    }).then(function () {
       delete inflight[o.id];
       // если пока отправляли, заказ снова менялся, отправим ещё раз при следующем сохранении
     });
@@ -289,7 +300,16 @@ var Preorders = (function () {
     }
   }
 
+  /* Номер заказа для ссылок и базы: длинный случайный, угадать нельзя
+     (по нему гость читает свой заказ без входа). */
+  function newId(prefix) {
+    var b = new Uint8Array(16);
+    (window.crypto || window.msCrypto).getRandomValues(b);
+    return (prefix || 'o') + Array.prototype.map.call(b, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+  }
+
   return {
+    newId: newId,
     PACK_MIN: PACK_MIN, STATUS: STATUS, TITLES: TITLES,
     list: list, get: get, upsert: upsert, update: update, saveAll: saveAll,
     markPaid: markPaid, cancel: cancel, canCancel: canCancel,

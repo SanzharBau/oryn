@@ -172,7 +172,7 @@
       var now = Date.now();
       var items = o.items.map(function (x) { var d = dish(x[0]); return { name: d.name, price: d.price, qty: x[1] }; });
       var order = {
-        id: 'd' + (nextNum) + now.toString(36), number: String(nextNum++),
+        id: Preorders.newId('d'), number: String(nextNum++),
         name: o.name, phone: '+7 700 555 0' + (nextNum % 10) + ' ' + (10 + nextNum * 7 % 89),
         items: items, total: items.reduce(function (s, i) { return s + i.qty * priceNum(i.price); }, 0),
         note: o.note || '', payment: o.pay || 'kaspi', paid: true,
@@ -668,7 +668,7 @@
       var now = Date.now(), mins = Number(document.getElementById('poEta').value);
       var prep = cfg.prepMin || 10;
       var order = {
-        id: 'p' + now.toString(36), number: String(100 + Math.floor(Math.random() * 900)),
+        id: Preorders.newId('p'), number: String(100 + Math.floor(Math.random() * 900)),
         name: document.getElementById('poName').value.trim() || 'По звонку', phone: document.getElementById('poPhone').value.trim(),
         note: document.getElementById('poNote').value.trim(), items: items,
         total: items.reduce(function (s, i) { return s + i.qty * priceNum(i.price); }, 0),

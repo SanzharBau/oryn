@@ -244,6 +244,63 @@ var OrynStore = (function () {
   }
 
 
+
+  /* ------------------------------------------------------------------------
+     ПРОВЕРКА «НЕ РОБОТ» (Cloudflare Turnstile)
+     Включается, когда в config.js заполнен turnstileSiteKey, а в базе —
+     секретный ключ (supabase/hardening.sql). Обычный гость ничего не видит:
+     окошко появляется, только если Cloudflare засомневался.
+     ------------------------------------------------------------------------ */
+  var HUMAN_KEY = cfg.turnstileSiteKey || '';
+  var human = { ready: null, widget: null, token: null, waiters: [] };
+  function humanFlush(t) {
+    var w = human.waiters; human.waiters = [];
+    w.forEach(function (fn) { fn(t); });
+  }
+  function humanLoad() {
+    if (human.ready) return human.ready;
+    human.ready = new Promise(function (resolve, reject) {
+      window.__orynHumanLoaded = resolve;
+      var s = document.createElement('script');
+      s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=__orynHumanLoaded&render=explicit';
+      s.async = true;
+      s.onerror = function () { human.ready = null; reject(new Error('oryn_not_human')); };
+      document.head.appendChild(s);
+    }).then(function () {
+      var box = document.createElement('div');
+      box.className = 'oryn-human';
+      box.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9999';
+      document.body.appendChild(box);
+      human.widget = window.turnstile.render(box, {
+        sitekey: HUMAN_KEY, appearance: 'interaction-only', 'refresh-expired': 'auto',
+        callback: function (t) { human.token = t; if (human.waiters.length) humanFlush(t); },
+        'error-callback': function () { humanFlush(null); }
+      });
+    });
+    return human.ready;
+  }
+  /* Одноразовый токен для одной заявки. Без ключа — null (проверка выключена). */
+  function humanToken() {
+    if (!HUMAN_KEY || !LIVE) return Promise.resolve(null);
+    return humanLoad().then(function () {
+      return new Promise(function (resolve) {
+        function take(t) {
+          human.token = null;
+          try { window.turnstile.reset(human.widget); } catch (e) {}   // следующий токен — для следующей заявки
+          resolve(t);
+        }
+        if (human.token) return take(human.token);
+        human.waiters.push(take);
+        setTimeout(function () { resolve(null); }, 60000);
+      });
+    }).catch(function () { return null; });
+  }
+  /* Гость открыл страницу — готовим токен заранее, чтобы кнопка не ждала */
+  if (HUMAN_KEY && LIVE && typeof document !== 'undefined') {
+    var startHuman = function () { if (!auth()) humanLoad().catch(function () {}); };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startHuman); else startHuman();
+  }
+
   /* ------------------------------------------------------------------------
      ОБЩИЙ ИНТЕРФЕЙС
      ------------------------------------------------------------------------ */
@@ -272,9 +329,13 @@ var OrynStore = (function () {
     var useUser = !!auth();   // хостес добавляет бронь по телефону — от своего имени
     var send = useUser
       ? userFetch('/rest/v1/bookings', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: toRow(booking) })
-      : fetch(BASE + '/rest/v1/bookings', {
-          method: 'POST', headers: headers(false, { Prefer: 'return=minimal' }),
-          body: JSON.stringify(toRow(booking))
+      : humanToken().then(function (token) {
+          var row = toRow(booking);
+          if (token) row.human_token = token;   // база проверит его у Cloudflare и сотрёт
+          return fetch(BASE + '/rest/v1/bookings', {
+            method: 'POST', headers: headers(false, { Prefer: 'return=minimal' }),
+            body: JSON.stringify(row)
+          });
         }).then(function (res) {
           if (!res.ok) return res.text().then(function (t) { throw guardError(t, res.status); });
         });
@@ -282,9 +343,10 @@ var OrynStore = (function () {
   }
 
   /* База отказала в заявке — превращаем ответ в понятный код причины:
-     limit_phone, limit_venue, table_taken, no_consent (см. schema.sql, раздел 9) */
+     limit_phone, limit_venue, table_taken, no_consent (см. schema.sql, раздел 9),
+     venue_closed, not_human (см. hardening.sql) */
   function guardError(text, status) {
-    var m = /oryn_(limit_phone|limit_venue|table_taken|no_consent)/.exec(String(text || ''));
+    var m = /oryn_(limit_phone|limit_venue|table_taken|no_consent|venue_closed|not_human)/.exec(String(text || ''));
     var err = new Error(text || ('Ошибка ' + status));
     if (m) err.code = m[1];
     return err;
@@ -800,11 +862,16 @@ var OrynStore = (function () {
     rpcUser: function (n, a) { return userRpc(n, a); },
     rpcAnon: function (n, a) {
       return fetch(BASE + '/rest/v1/rpc/' + n, { method: 'POST', headers: headers(false), body: JSON.stringify(a || {}) })
-        .then(function (r) { if (!r.ok) throw new Error('rpc ' + n + ' ' + r.status); return r.json(); });
+        .then(function (r) {
+          // текст ответа нужен: в нём код отказа сервера (oryn_not_human, oryn_venue_closed…)
+          if (!r.ok) return r.text().then(function (t) { throw new Error('rpc ' + n + ' ' + r.status + ' ' + (t || '')); });
+          return r.json();
+        });
     },
     myRole: myRole, logAction: logAction, auditList: auditList, eraseGuest: eraseGuest, listRange: listRange,
     cleanChannel: cleanChannel, idleHours: IDLE_HOURS,
     live: LIVE, ACTIVE: ACTIVE,
+    humanToken: humanToken,
     create: create, busy: busy, list: list, update: update,
     signIn: signIn, signOut: signOut, signedIn: signedIn, userEmail: userEmail,
     onChange: onChange, seedDemo: seedDemo,

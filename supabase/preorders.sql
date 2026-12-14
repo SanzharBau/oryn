@@ -138,7 +138,7 @@ begin
   return case kind when 'paid' then '✅ ОПЛАЧЕНО, готовить' else '🧾 Новый предзаказ №' || coalesce(o.data->>'number','') end
     || E'\n' || coalesce(items, '')
     || E'\n' || 'Сумма: ' || coalesce(o.data->>'total', '?') || ' ₸'
-    || E'\n' || coalesce(o.data->>'name', '') || ' · ' || coalesce(o.data->>'phone', '')
+    || E'\n' || coalesce(o.data->>'name', '') || ' · ' || private.phone_tail(o.data->>'phone')
     || E'\n' || 'Гость будет к ' || to_char(to_timestamp(((o.data->>'readyAt')::bigint) / 1000) at time zone 'Asia/Almaty', 'HH24:MI')
     || case when o.status = 'awaiting' then E'\n' || '⏳ Выставьте счёт в Kaspi и нажмите «Оплачено» на экране заказов' else '' end
     || E'\n' || 'Пока экран заказов не откроют, сообщение будет повторяться.';
