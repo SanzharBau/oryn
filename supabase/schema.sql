@@ -116,6 +116,14 @@ create table if not exists private.telegram (
 );
 revoke all on schema private from anon, authenticated;
 
+-- В Telegram телефон гостя целиком не уходит (серверы Telegram за пределами РК):
+-- только последние 4 цифры, чтобы отличить гостя. Полный номер — на экране хостес.
+create or replace function private.phone_tail(p text) returns text
+language sql immutable set search_path = public as $$
+  select case when right(regexp_replace(coalesce(p, ''), '\D', '', 'g'), 4) = '' then ''
+              else 'тел. …' || right(regexp_replace(p, '\D', '', 'g'), 4) end
+$$;
+
 create or replace function private.notify_telegram() returns trigger
 language plpgsql security definer set search_path = public, private as $$
 declare
@@ -128,7 +136,7 @@ begin
   msg := '🔔 Новая бронь' || E'\n' ||
          to_char(new.date, 'DD.MM') || ' в ' || new.time || ' · ' || new.guests || ' гост.' ||
          coalesce(' · стол ' || new.table_id, '') || E'\n' ||
-         new.name || ' · ' || coalesce(new.phone, '') ||
+         new.name || ' · ' || private.phone_tail(new.phone) ||
          coalesce(E'\n' || '📝 ' || nullif(new.note, ''), '') ||
          coalesce(E'\n' || '🎫 ' || new.event, '');
 
@@ -210,7 +218,7 @@ begin
     update public.bookings set status = 'cancelled', guest_reply = 'cancelled', guest_reply_at = now() where id = p_id;
     perform private.tg_send(b.venue_id, '❌ Гость отменил бронь' || E'\n' ||
       to_char(b.date, 'DD.MM') || ' в ' || b.time || ' · ' || b.guests || ' гост.' ||
-      coalesce(' · стол ' || b.table_id, '') || E'\n' || b.name || ' · ' || coalesce(b.phone, '') ||
+      coalesce(' · стол ' || b.table_id, '') || E'\n' || b.name || ' · ' || private.phone_tail(b.phone) ||
       E'\n' || 'Стол снова свободен.');
   else
     update public.bookings set status = 'confirmed', guest_reply = 'confirmed', guest_reply_at = now() where id = p_id;
@@ -229,7 +237,7 @@ begin
   on conflict (booking_id) do update set score = excluded.score, text = excluded.text, created_at = now();
   if p_score <= 3 then
     perform private.tg_send(b.venue_id, '⚠️ Низкая оценка: ' || p_score || ' из 5' || E'\n' ||
-      b.name || ' · ' || coalesce(b.phone, '') || ' · были ' || to_char(b.date, 'DD.MM') || ' в ' || b.time ||
+      b.name || ' · ' || private.phone_tail(b.phone) || ' · были ' || to_char(b.date, 'DD.MM') || ' в ' || b.time ||
       coalesce(' · стол ' || b.table_id, '') ||
       coalesce(E'\n' || '«' || nullif(p_text, '') || '»', '') || E'\n' || 'Позвоните гостю, пока он не написал в 2ГИС.');
   end if;
@@ -285,7 +293,7 @@ begin
   msg := case when new.kind = 'banquet' then '🎉 Заявка на банкет' else '🔔 Новая бронь' end || E'\n' ||
          to_char(new.date, 'DD.MM') || ' в ' || new.time || ' · ' || new.guests || ' гост.' ||
          coalesce(' · стол ' || new.table_id, '') || E'\n' ||
-         new.name || ' · ' || coalesce(new.phone, '') ||
+         new.name || ' · ' || private.phone_tail(new.phone) ||
          coalesce(E'\n' || '📝 ' || nullif(new.note, ''), '') ||
          case when new.kind = 'banquet' and new.banquet is not null then
            E'\n' || coalesce(new.banquet->>'format', '') || coalesce(' · ' || (new.banquet->>'company'), '') ||
@@ -368,7 +376,7 @@ begin
     if b.status <> 'waitlist' then
       perform private.tg_send(b.venue_id, '❌ Гость отменил бронь' || E'\n' ||
         to_char(b.date, 'DD.MM') || ' в ' || b.time || ' · ' || b.guests || ' гост.' ||
-        coalesce(' · стол ' || b.table_id, '') || E'\n' || b.name || ' · ' || coalesce(b.phone, '') ||
+        coalesce(' · стол ' || b.table_id, '') || E'\n' || b.name || ' · ' || private.phone_tail(b.phone) ||
         E'\n' || 'Стол снова свободен — проверьте лист ожидания.');
     end if;
   elsif b.status <> 'waitlist' then
@@ -386,7 +394,7 @@ begin
               else '🔔 Новая бронь' end || E'\n' ||
          to_char(new.date, 'DD.MM') || ' в ' || new.time || ' · ' || new.guests || ' гост.' ||
          coalesce(' · стол ' || new.table_id, '') || E'\n' ||
-         new.name || ' · ' || coalesce(new.phone, '') ||
+         new.name || ' · ' || private.phone_tail(new.phone) ||
          coalesce(E'\n' || '📝 ' || nullif(new.note, ''), '') ||
          case when new.kind = 'banquet' and new.banquet is not null then
            E'\n' || coalesce(new.banquet->>'format', '') || coalesce(' · ' || (new.banquet->>'company'), '') ||
@@ -532,7 +540,7 @@ begin
   on conflict (booking_id) do update set score = excluded.score, text = excluded.text, created_at = now();
   if p_score <= 3 then
     perform private.tg_send(b.venue_id, '⚠️ Низкая оценка: ' || p_score || ' из 5' || E'\n' ||
-      b.name || ' · ' || coalesce(b.phone, '') || ' · были ' || to_char(b.date, 'DD.MM') || ' в ' || b.time ||
+      b.name || ' · ' || private.phone_tail(b.phone) || ' · были ' || to_char(b.date, 'DD.MM') || ' в ' || b.time ||
       coalesce(' · стол ' || b.table_id, '') ||
       coalesce(E'\n' || '«' || nullif(left(p_text, 1000), '') || '»', '') || E'\n' || 'Позвоните гостю, пока он не написал в 2ГИС.');
   end if;
