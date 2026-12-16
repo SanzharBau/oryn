@@ -3665,3 +3665,8 @@ body.has-cart .action-bar { display: none; }
 .df-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .df-row > span { min-width: 120px; color: var(--muted); font-size: 13px; }
 .df-note { min-height: 18px; color: var(--muted); font-size: 13px; }
+
+/* Перенос брони гостем */
+.gx-edit { padding: 16px 0 4px; text-align: left; }
+.gx-moved { padding: 10px 12px; background: #E3F4EC; color: #11694C; font-size: 14px; }
+.gx-card .quick-dates { justify-content: center; }
