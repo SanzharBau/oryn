@@ -3721,3 +3721,97 @@ body.has-cart .action-bar { display: none; }
   .gp-promo-in { flex-direction: column; align-items: flex-start; padding: 44px 0; }
 }
 .gp-page [hidden] { display: none !important; }
+
+
+/* ============================================================================
+   ПРОЩЕ ДЛЯ ГОСТЯ: быстрые даты, «не вы?», фильтры, «открыто сейчас»,
+   ближайшая бронь на главной, «Мои брони» (my.html)
+   ============================================================================ */
+.quick-dates { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+.qd, .vf {
+  min-height: 40px; padding: 0 14px;
+  background: transparent; border: 1px solid var(--border); border-radius: 999px;
+  color: var(--text); font: inherit; font-size: 14px; cursor: pointer;
+  transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+.qd:hover, .vf:hover { border-color: var(--red); }
+.qd.on, .vf.on { background: var(--red); border-color: var(--red); color: var(--cream, #fff); }
+
+.me-note { margin: -4px 0 12px; color: var(--muted); font-size: 13px; }
+.me-note a { color: var(--red); text-decoration: underline; }
+
+.more-toggle {
+  display: block; margin: 0 0 16px; padding: 6px 0;
+  background: none; border: none; color: var(--red);
+  font: inherit; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
+.field input.bad, .field select.bad { border-color: #B3261E; box-shadow: 0 0 0 3px rgba(179, 38, 30, 0.12); }
+
+.done-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.done-actions .btn { width: 100%; padding-left: 8px; padding-right: 8px; }
+.done-actions .btn:only-child { grid-column: 1 / -1; }
+.done-actions.one { grid-template-columns: 1fr; }
+.done .done-my { display: inline-flex; margin: 18px auto 4px; }
+.done #bookingDoneBtn { display: block; width: 100%; margin-top: 12px; }
+
+/* Главная: фильтры и бейдж «открыто» */
+.venue-filters { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px; }
+.search-empty .vf { margin-top: 14px; }
+.open-badge { display: inline-flex; align-items: center; gap: 6px; margin: -4px 0 10px; color: var(--muted); font-size: 13px; }
+.open-badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #B9B4AE; }
+.open-badge.is-open { color: #11694C; }
+.open-badge.is-open::before { background: #1E9E6A; }
+
+.next-booking {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px;
+  width: min(var(--wrap), 100% - var(--gut) * 2); margin: 0 auto 32px; padding: 18px 22px;
+  background: #fff; border: 1px solid var(--red); color: var(--text); font-size: 16px;
+}
+.next-booking > div { flex: 1 1 260px; }
+.next-booking .eyebrow { display: block; margin-bottom: 4px; }
+.next-booking b { color: var(--red); font-weight: 500; }
+.next-booking[hidden] { display: none; }
+
+/* my.html */
+.my .gx-card + .gx-card, .my .my-h + .gx-card { margin-top: 12px; }
+.my-h { margin: 26px 0 10px; color: var(--red); font-family: var(--serif); font-size: 24px; font-weight: 500; text-align: left; }
+.my-h:first-child { margin-top: 0; }
+.my-card { text-align: left; }
+.my-card .gx-when { font-size: 24px; }
+.my-card.is-past { opacity: 0.8; }
+.my-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.my-top b { color: var(--red); font-weight: 500; font-size: 17px; }
+.my-st { padding: 3px 10px; border-radius: 999px; background: var(--sand); color: var(--red); font-size: 12px; white-space: nowrap; }
+.my-st.ok { background: #E3F4EC; color: #11694C; }
+.my-st.off { background: #F7E4E2; color: #8C2A22; }
+.my-st.done { background: var(--surface); color: var(--muted); }
+.my-foot { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 24px; }
+.my-forget { background: none; border: none; color: var(--muted); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
+
+
+/* Метки блюд и фильтр по ним */
+.dtags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.dtag { padding: 2px 9px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 11.5px; letter-spacing: 0.02em; }
+.dtag-halal { border-color: #BFE0D1; color: #11694C; background: #EEF8F3; }
+.dtag-veg, .dtag-vegan { border-color: #CFE3B8; color: #46691C; background: #F3F9EA; }
+.dtag-spicy { border-color: #F0C6C1; color: #8C2A22; background: #FBEEEC; }
+.dallergens { margin: 12px 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.dallergens b { color: var(--text); font-weight: 500; }
+.diet-filter { width: min(var(--wrap), 100% - var(--gut) * 2); margin: 0 auto 24px; display: flex; flex-direction: column; gap: 10px; }
+.diet-filter[hidden] { display: none; }
+.df-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.df-row > span { min-width: 120px; color: var(--muted); font-size: 13px; }
+.df-note { min-height: 18px; color: var(--muted); font-size: 13px; }
+
+/* Перенос брони гостем */
+.gx-edit { padding: 16px 0 4px; text-align: left; }
+.gx-moved { padding: 10px 12px; background: #E3F4EC; color: #11694C; font-size: 14px; }
+.gx-card .quick-dates { justify-content: center; }
+
+#bookingFallback { margin-bottom: 12px; }
+#bookingFallback .btn { min-height: 48px; }
+
+/* Доставка через приложения */
+.delivery-box { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--red); }
+.delivery-links { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 8px; }
+.delivery-note { font-size: 13px; color: var(--muted, #6F6167); }
