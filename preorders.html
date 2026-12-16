@@ -59,10 +59,25 @@
         <button type="button" data-hold="20">20 мин</button>
       </div>
     </div>
+    <div class="pre-ctl">
+      <span>Заказов на слот 10 мин</span>
+      <div class="pre-seg" id="ctlCap">
+        <button type="button" data-cap="0">Без лимита</button>
+        <button type="button" data-cap="3">3</button>
+        <button type="button" data-cap="5">5</button>
+        <button type="button" data-cap="8">8</button>
+      </div>
+    </div>
+    <button type="button" class="pre-toggle" id="ctlStop"></button>
     <button type="button" class="pre-toggle" id="ctlSound"></button>
     <button type="button" class="btn pre-test" id="ctlPhone">+ Заказ по звонку</button>
     <button type="button" class="btn btn-ghost pre-test" id="ctlTest">+ Тестовый заказ</button>
   </div>
+
+  <section class="pre-stoplist" id="stopBlock" hidden>
+    <h2 class="kds-col-title">Стоп-лист <span class="pre-stop-sub">нажмите на блюдо, если закончилось — гости сразу увидят «Нет в наличии»</span></h2>
+    <div id="stopGrid"></div>
+  </section>
 
   <section class="pre-pay" id="payBlock" hidden>
     <h2 class="kds-col-title">Оплата и возвраты <span id="cntPay"></span></h2>
@@ -171,7 +186,7 @@
       var now = Date.now();
       var items = o.items.map(function (x) { var d = dish(x[0]); return { name: d.name, price: d.price, qty: x[1] }; });
       var order = {
-        id: Preorders.newId('d'), number: String(nextNum++),
+        id: Preorders.newId('d'), number: String(nextNum++), code: String(1000 + Math.floor(Math.random() * 9000)),
         name: o.name, phone: '+7 700 555 0' + (nextNum % 10) + ' ' + (10 + nextNum * 7 % 89),
         items: items, total: items.reduce(function (s, i) { return s + i.qty * priceNum(i.price); }, 0),
         note: o.note || '', payment: o.pay || 'kaspi', paid: true,
@@ -243,10 +258,45 @@
       p.innerHTML = s.paused ? '<b>Приём на паузе</b><small>нажмите, чтобы включить</small>' : '<b>Принимаем предзаказы</b><small>нажмите, чтобы поставить паузу</small>';
       document.querySelectorAll('[data-busy]').forEach(function (b) { b.classList.toggle('on', Number(b.getAttribute('data-busy')) === (s.busyMin || 0)); });
       document.querySelectorAll('[data-hold]').forEach(function (b) { b.classList.toggle('on', Number(b.getAttribute('data-hold')) === s.holdMin); });
+      document.querySelectorAll('[data-cap]').forEach(function (b) { b.classList.toggle('on', Number(b.getAttribute('data-cap')) === (Number(s.slotCap) || 0)); });
+      var nStop = (s.stop || []).length;
+      var st = document.getElementById('ctlStop');
+      st.className = 'pre-toggle ' + (nStop ? 'off' : 'on');
+      st.innerHTML = '<b>Стоп-лист' + (nStop ? ' · ' + nStop : '') + '</b><small>' + (nStop ? 'нажмите, чтобы изменить' : 'всё есть · нажмите, чтобы изменить') + '</small>';
+      renderStop();
       var snd = document.getElementById('ctlSound');
       snd.className = 'pre-toggle ' + (s.sound ? 'on' : 'off');
       snd.innerHTML = '<b>Звук ' + (s.sound ? 'вкл' : 'выкл') + '</b><small>новый заказ, пора начинать</small>';
     }
+    /* Стоп-лист: блюдо закончилось — гость не сможет его заказать, и сервер тоже не примет */
+    function renderStop() {
+      var s = Preorders.settings(V), stop = s.stop || [];
+      document.getElementById('stopGrid').innerHTML = venue.menu.map(function (sec) {
+        return '<div class="pre-stop-sec"><span>' + esc(sec.section) + '</span>' + sec.items.map(function (d) {
+          var off = stop.indexOf(d.name) !== -1;
+          return '<button type="button" class="pre-stop-chip' + (off ? ' off' : '') + '" data-stop="' + esc(d.name) + '">' +
+            esc(d.name) + '<small>' + (off ? 'нет в наличии' : 'есть') + '</small></button>';
+        }).join('') + '</div>';
+      }).join('');
+    }
+    document.getElementById('ctlStop').addEventListener('click', function () {
+      var b = document.getElementById('stopBlock'); b.hidden = !b.hidden;
+    });
+    document.getElementById('stopGrid').addEventListener('click', function (e) {
+      var c = e.target.closest('[data-stop]'); if (!c) return;
+      var name = c.getAttribute('data-stop'), stop = (Preorders.settings(V).stop || []).slice();
+      var i = stop.indexOf(name);
+      if (i === -1) stop.push(name); else stop.splice(i, 1);
+      Preorders.setSettings(V, { stop: stop }); renderControls();
+      toast(i === -1 ? name + ': нет в наличии — гости больше не могут заказать' : name + ': снова в продаже');
+    });
+    document.querySelectorAll('[data-cap]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var n = Number(b.getAttribute('data-cap'));
+        Preorders.setSettings(V, { slotCap: n }); renderControls();
+        toast(n ? 'Не больше ' + n + ' заказов на каждые 10 минут — остальным предложим другое время' : 'Лимит на слот снят');
+      });
+    });
     document.getElementById('ctlPause').addEventListener('click', function () {
       var s = Preorders.settings(V); Preorders.setSettings(V, { paused: !s.paused }); renderControls();
       toast(s.paused ? 'Приём предзаказов снова включён' : 'Пауза: гости видят «сейчас не принимаем»');
@@ -356,7 +406,8 @@
         var since = Math.max(o.doneAt || o.readyAt, o.readyAt);
         meta = (o.arrived ? '<div class="pre-alert pre-here">Гость на месте · ждёт <b data-since="' + (o.arrivedAt || now) + '"></b></div>'
                           : '<div class="pre-meta">Гость будет к <b>' + clock(o.readyAt) + '</b> · держим до ' + clock(since + hold * 60000) + '</div>') +
-               '<div class="pre-meta">На полке <b data-since="' + (o.doneAt || now) + '"></b></div>';
+               '<div class="pre-meta">На полке <b data-since="' + (o.doneAt || now) + '"></b></div>' +
+               (o.code ? '<div class="pre-codeline">Код выдачи <b>' + esc(o.code) + '</b></div>' : '');
         action = '<button type="button" class="btn kds-btn" data-act="picked" data-id="' + o.id + '">Выдан</button>';
       }
 
@@ -667,7 +718,7 @@
       var now = Date.now(), mins = Number(document.getElementById('poEta').value);
       var prep = cfg.prepMin || 10;
       var order = {
-        id: Preorders.newId('p'), number: String(100 + Math.floor(Math.random() * 900)),
+        id: Preorders.newId('p'), number: String(100 + Math.floor(Math.random() * 900)), code: String(1000 + Math.floor(Math.random() * 9000)),
         name: document.getElementById('poName').value.trim() || 'По звонку', phone: document.getElementById('poPhone').value.trim(),
         note: document.getElementById('poNote').value.trim(), items: items,
         total: items.reduce(function (s, i) { return s + i.qty * priceNum(i.price); }, 0),

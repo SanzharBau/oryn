@@ -22,6 +22,10 @@ $P -d $DB -f "$SCHEMA" 2>/dev/null && echo "preorders.sql: применился"
 grep -v 'create extension if not exists http' ../hardening.sql > "$SCHEMA"      # http есть только в Supabase
 $P -d $DB -f "$SCHEMA" 2>/dev/null
 $P -d $DB -f "$SCHEMA" 2>/dev/null && echo "hardening.sql: применился дважды без ошибок"
+cp ../preorder-extras.sql "$SCHEMA"
+$P -d $DB -f "$SCHEMA" 2>/dev/null
+$P -d $DB -f "$SCHEMA" 2>/dev/null && echo "preorder-extras.sql: применился дважды без ошибок"
 rm -f "$SCHEMA"
 psql -q -d $DB -f security.test.sql
 psql -q -d $DB -f hardening.test.sql
+psql -q -d $DB -f extras.test.sql

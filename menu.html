@@ -84,17 +84,29 @@
     var takeaway = Order.init(venue);
 
     function addButtonHtml(dish) {
-      if (!takeaway || dish.stop) return '';
+      if (!takeaway) return '';
+      if (dish.stop) return '<span class="add-off">Нет в наличии</span>';
       var n = Order.qtyOf(dish.name);
       return '<button type="button" class="add-btn' + (n ? ' in' : '') + '" data-add="' + esc(dish.name) + '">' +
              (n ? 'В заказе: ' + n + ' · ещё' : '+ В заказ') + '</button>';
     }
+    var cardList = [];      // { card, dish } — чтобы обновить карточки, когда кафе поставило блюдо на стоп
     function refreshAddButtons() {
+      cardList.forEach(function (c) {
+        var off = c.card.querySelector('.add-off'), btn = c.card.querySelector('.add-btn');
+        var want = !!c.dish.stop;
+        c.card.classList.toggle('stopped', want);
+        if (want && !off) { if (btn) btn.remove(); c.card.insertAdjacentHTML('beforeend', '<span class="add-off">Нет в наличии</span>'); }
+        if (!want && off) { off.remove(); c.card.insertAdjacentHTML('beforeend', addButtonHtml(c.dish)); }
+      });
       document.querySelectorAll('.add-btn[data-add]').forEach(function (b) {
         var n = Order.qtyOf(b.getAttribute('data-add'));
         b.classList.toggle('in', n > 0);
         b.textContent = n ? 'В заказе: ' + n + ' · ещё' : '+ В заказ';
       });
+      var names = cardList.filter(function (c) { return c.dish.stop; }).map(function (c) { return c.dish.name; });
+      document.getElementById('stopNote').textContent = names.length
+        ? names.length + (names.length === 1 ? ' блюдо' : ' блюда') + ' сегодня на стопе: ' + names.join(', ') : '';
     }
     if (takeaway) Order.onChange(refreshAddButtons);
 
@@ -144,6 +156,7 @@
           openDish(dish, section.color);
         });
         grid.appendChild(card);
+        cardList.push({ card: card, dish: dish });
       });
     });
 

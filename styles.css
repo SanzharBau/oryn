@@ -3470,6 +3470,20 @@ body.has-cart .action-bar { display: none; }
 .ord-status .ord-plan { text-align: left; }
 .btn[hidden] { display: none; }
 
+/* Предзаказ: добавки, занятые слоты, код выдачи, «нет в наличии» */
+.ord-upsell { display: flex; flex-wrap: wrap; gap: 8px; }
+.ord-chip { display: inline-flex; flex-direction: column; align-items: flex-start; padding: 8px 12px; background: transparent; border: 1px dashed var(--red); color: var(--red); font-family: var(--sans); font-size: 14px; cursor: pointer; }
+.ord-chip small { color: var(--muted); font-size: 12px; }
+.ord-chip:hover { background: var(--surface); }
+.ord-opt.off { opacity: 0.5; cursor: not-allowed; text-decoration: line-through; }
+.ord-opt.off small { text-decoration: none; color: #C0392B; }
+.ord-fix { display: block; margin-top: 8px; padding: 8px 12px; background: var(--red); color: var(--cream); border: 0; font-family: var(--sans); font-size: 13px; cursor: pointer; }
+.ord-code { display: inline-flex; flex-direction: column; align-items: center; margin: 4px 0 12px; padding: 8px 22px; border: 1px dashed var(--red); }
+.ord-code span { color: var(--muted); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; }
+.ord-code b { color: var(--red); font-family: var(--sans); font-variant-numeric: lining-nums; font-size: 32px; font-weight: 500; letter-spacing: 0.18em; }
+.add-off { display: inline-flex; align-items: center; margin-top: 12px; min-height: 38px; color: #C0392B; font-size: 13px; }
+.ord-submit:disabled { background: var(--border); color: var(--muted); cursor: not-allowed; }
+
 /* Экран предзаказов для кафе (preorders.html) */
 .pre-controls { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px; padding: 14px var(--gut); background: var(--surface); border-bottom: 1px solid var(--border); }
 .pre-toggle { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 8px 14px; background: var(--background); border: 1px solid var(--border); color: var(--text); font-family: var(--sans); text-align: left; cursor: pointer; }
@@ -3501,6 +3515,16 @@ body.has-cart .action-bar { display: none; }
 .pre-cancel { padding: 6px; background: transparent; border: 0; color: var(--muted); font-family: var(--sans); font-size: 12.5px; text-decoration: underline; cursor: pointer; }
 .pre-cancel.sure { background: #FBEAEA; color: #C0392B; font-weight: 500; text-decoration: none; }
 .pre-phone { padding: 1px 6px; background: var(--background); border: 1px dashed var(--border); color: var(--text); font-family: var(--sans); font-size: 14px; font-weight: 500; cursor: copy; }
+.pre-stoplist { padding: 18px var(--gut) 0; }
+.pre-stop-sub { color: var(--muted); font-family: var(--sans); font-size: 13px; font-weight: 400; margin-left: 8px; }
+.pre-stop-sec { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.pre-stop-sec > span { width: 150px; color: var(--muted); font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
+.pre-stop-chip { display: inline-flex; flex-direction: column; align-items: flex-start; padding: 8px 12px; background: var(--background); border: 1px solid var(--border); color: var(--text); font-family: var(--sans); font-size: 14px; cursor: pointer; }
+.pre-stop-chip small { color: #11694C; font-size: 11px; }
+.pre-stop-chip.off { background: #FBEAEA; border-color: #C0392B; color: #8E2A22; text-decoration: line-through; }
+.pre-stop-chip.off small { color: #C0392B; text-decoration: none; }
+.pre-codeline { margin-top: 6px; color: var(--muted); font-size: 13.5px; }
+.pre-codeline b { color: var(--red); font-family: var(--sans); font-variant-numeric: lining-nums; font-size: 20px; font-weight: 500; letter-spacing: 0.14em; }
 .pre-timeline { padding: 14px var(--gut) 4px; }
 .pre-tl-head { display: flex; justify-content: space-between; margin-bottom: 6px; color: var(--muted); font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
 .pre-tl-legend i { display: inline-block; width: 14px; height: 8px; margin: 0 5px 0 12px; vertical-align: 0; }
