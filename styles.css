@@ -3673,3 +3673,8 @@ body.has-cart .action-bar { display: none; }
 
 #bookingFallback { margin-bottom: 12px; }
 #bookingFallback .btn { min-height: 48px; }
+
+/* Доставка через приложения */
+.delivery-box { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--red); }
+.delivery-links { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 8px; }
+.delivery-note { font-size: 13px; color: var(--muted, #6F6167); }
