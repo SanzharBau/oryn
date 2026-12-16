@@ -3650,3 +3650,26 @@ body.has-cart .action-bar { display: none; }
 .my-st.done { background: var(--surface); color: var(--muted); }
 .my-foot { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 24px; }
 .my-forget { background: none; border: none; color: var(--muted); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
+
+
+/* Метки блюд и фильтр по ним */
+.dtags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.dtag { padding: 2px 9px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 11.5px; letter-spacing: 0.02em; }
+.dtag-halal { border-color: #BFE0D1; color: #11694C; background: #EEF8F3; }
+.dtag-veg, .dtag-vegan { border-color: #CFE3B8; color: #46691C; background: #F3F9EA; }
+.dtag-spicy { border-color: #F0C6C1; color: #8C2A22; background: #FBEEEC; }
+.dallergens { margin: 12px 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.dallergens b { color: var(--text); font-weight: 500; }
+.diet-filter { width: min(var(--wrap), 100% - var(--gut) * 2); margin: 0 auto 24px; display: flex; flex-direction: column; gap: 10px; }
+.diet-filter[hidden] { display: none; }
+.df-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.df-row > span { min-width: 120px; color: var(--muted); font-size: 13px; }
+.df-note { min-height: 18px; color: var(--muted); font-size: 13px; }
+
+/* Перенос брони гостем */
+.gx-edit { padding: 16px 0 4px; text-align: left; }
+.gx-moved { padding: 10px 12px; background: #E3F4EC; color: #11694C; font-size: 14px; }
+.gx-card .quick-dates { justify-content: center; }
+
+#bookingFallback { margin-bottom: 12px; }
+#bookingFallback .btn { min-height: 48px; }

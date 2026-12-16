@@ -314,14 +314,17 @@ function heroVideoSrc(el) {
 }
 
 function heroVideoHtml(video, label) {
-  var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var conn = navigator.connection || {};
+  /* Экономия трафика или медленная сеть: остаётся кадр-заставка, видео не качаем */
+  var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+             conn.saveData === true || /(^|-)2g$/.test(conn.effectiveType || '');
   var src = (NARROW_SCREEN.matches && video.tall) || video.wide || video.tall;
 
   return '<video class="hero-video" src="' + esc(src) + '"' +
            ' data-wide="' + esc(video.wide || '') + '" data-tall="' + esc(video.tall || '') + '"' +
            (video.poster ? ' poster="' + esc(video.poster) + '"' : '') +
            (calm ? '' : ' autoplay loop') +
-           ' muted playsinline preload="auto" aria-label="' + esc(label) + '"></video>';
+           ' muted playsinline preload="' + (calm ? 'none' : 'metadata') + '" aria-label="' + esc(label) + '"></video>';
 }
 
 /* Форма экрана изменилась — подменяем ролик, если нужен другой */
@@ -1166,6 +1169,7 @@ function createBookingModal(venue) {
         '<label class="consent"><input type="checkbox" id="bkConsent"> <span>Согласен(на) на обработку персональных данных. ' +
           '<a href="' + pageUrl('privacy', venue.id) + '" target="_blank" rel="noopener">Как мы их храним</a></span></label>' +
         '<div class="form-error" id="bookingError"></div>' +
+        '<div id="bookingFallback"></div>' +
         '<button class="btn" id="bookingSubmit">Отправить заявку</button>' +
       '</div>' +
 
@@ -1282,6 +1286,22 @@ function bookingErrorText(err, venue) {
   return 'Не получилось отправить заявку. Проверьте интернет и попробуйте ещё раз' + (tel ? ' или позвоните: ' + tel : '');
 }
 
+/* Сбой связи с базой: заявку не теряем — предлагаем отправить её в WhatsApp
+   заведения готовым текстом или позвонить. Для кодов вроде «стол занят» это не нужно. */
+function bookingFallbackHtml(err, venue, b) {
+  if (err && err.code) return '';
+  var c = venue.contacts || {}, parts = [];
+  var text = 'Здравствуйте! Хочу забронировать' + (b.tableId ? ' стол ' + b.tableId : ' стол') + ' в «' + venue.name + '»: ' +
+             prettyDate(b.date) + ', ' + b.time + ', ' + b.guests + ' ' + guestWord(b.guests) + '. Имя: ' + b.name +
+             (b.note ? '. ' + b.note : '') + '.';
+  if (onlyDigits(c.whatsapp || '').length >= 10) {
+    parts.push('<a class="btn btn-ghost" target="_blank" rel="noopener" href="' + esc(waUrl(c.whatsapp, text)) + '">Отправить заявку в WhatsApp</a>');
+  }
+  var tel = venuePhone(venue);
+  if (tel) parts.push('<a class="btn btn-ghost" href="tel:+' + onlyDigits(tel) + '">Позвонить: ' + esc(tel) + '</a>');
+  return parts.length ? '<div class="done-actions one">' + parts.join('') + '</div>' : '';
+}
+
 function updateDepositNote(venue) {
   if (bookingMode === 'waitlist') return;
   var amount = depositFor(venue, {
@@ -1350,6 +1370,7 @@ function openBooking(table, preset) {
   }
 
   document.getElementById('bookingError').textContent = '';
+  document.getElementById('bookingFallback').innerHTML = '';
   document.getElementById('bookingForm').style.display = '';
   document.getElementById('bookingDone').style.display = 'none';
   bookingOpenedAt = Date.now();
@@ -1461,6 +1482,8 @@ function submitBooking(venue) {
     showBookingDone(venue, booking);
   }).catch(function (err) {
     showError(bookingErrorText(err, venue));
+    var fb = document.getElementById('bookingFallback');
+    if (fb) fb.innerHTML = bookingFallbackHtml(err, venue, booking);
     if (err && err.code === 'table_taken' && typeof window.onBookingRejected === 'function') window.onBookingRejected(booking);
   }).then(function () {
     submitBtn.disabled = false;
@@ -1561,6 +1584,34 @@ function icsLink(venue, b) {
 /* Есть фото — показываем фото, нет — цветную заглушку в цвете раздела.
    Фото добавляются по одному, вёрстку править не нужно.
    place — где рисуем: 'in-card', 'in-reco' или 'in-modal'. */
+/* ============================================================================
+   МЕТКИ БЛЮД: халяль, вегетарианское, для детей, аллергены
+   ----------------------------------------------------------------------------
+   Данные — поля tags и allergens у блюда в venues.js (даёт ресторан).
+   ============================================================================ */
+var DISH_TAGS = {
+  halal: 'Халяль', veg: 'Вегетарианское', vegan: 'Веган', kids: 'Детям', spicy: 'Острое'
+};
+var DISH_ALLERGENS = {
+  gluten: 'Глютен', milk: 'Молоко', egg: 'Яйца', nuts: 'Орехи',
+  fish: 'Рыба', seafood: 'Морепродукты', soy: 'Соя', sesame: 'Кунжут'
+};
+function dishTagsHtml(dish) {
+  var out = (dish.tags || []).filter(function (t) { return DISH_TAGS[t]; }).map(function (t) {
+    return '<span class="dtag dtag-' + t + '">' + DISH_TAGS[t] + '</span>';
+  });
+  return out.length ? '<div class="dtags">' + out.join('') + '</div>' : '';
+}
+function dishAllergensHtml(dish) {
+  if (!dish.allergens) return '';
+  var list = dish.allergens.filter(function (a) { return DISH_ALLERGENS[a]; }).map(function (a) { return DISH_ALLERGENS[a]; });
+  return '<div class="dallergens"><b>Аллергены:</b> ' + (list.length ? esc(list.join(', ')) : 'нет в составе') +
+         '. Если есть аллергия, уточните у официанта.</div>';
+}
+function venueHasDishTags(venue) {
+  return (venue.menu || []).some(function (s) { return s.items.some(function (d) { return d.tags && d.tags.length; }); });
+}
+
 function dishImageHtml(dish, color, place) {
   /* Плашка «СТОП» поверх картинки, если блюдо кончилось */
   var stop = dish.stop ? '<span class="dish-stop">СТОП</span>' : '';

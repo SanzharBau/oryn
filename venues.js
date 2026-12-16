@@ -939,30 +939,33 @@ const venues = {
     /* Только навынос: оплата онлайн, готовим сразу после оплаты */
     order: { takeaway: true, prepMin: 10, payments: ['kaspi', 'card', 'pickup'] },
 
+    /* Метки блюд (демо): tags — halal, veg, vegan, kids, spicy; allergens — gluten, milk, nuts, egg, fish,
+       seafood, soy, sesame. Пустой allergens: [] значит «аллергенов нет». Нет поля — данных нет, такое
+       блюдо скрывается, когда гость исключает аллерген. Данные даёт ресторан, мы их не придумываем. */
     menu: [
       {
         id: 'doner', section: 'Донеры', color: '#F3E7DA', sub: 'В лаваше или в пите — готовим за 7–10 минут.',
         items: [
-          { name: 'Донер с курицей',      price: '1990 ₸', compo: 'Курица на гриле, овощи, чесночный соус, лаваш.',     concept: 'Главный хит: сочная курица и хрустящие овощи.', cookTime: '~8 мин', photo: 'media/dish-chicken.jpg' },
-          { name: 'Донер с говядиной',    price: '2490 ₸', compo: 'Говядина, маринованный лук, томаты, соус айран.',    concept: 'Для тех, кто любит посытнее.',                 cookTime: '~10 мин' },
-          { name: 'Донер XL',             price: '2990 ₸', compo: 'Двойная порция мяса, сыр, халапеньо.',               concept: 'Когда голоден по-настоящему.',                  cookTime: '~10 мин' },
-          { name: 'Донер-тарелка',        price: '3290 ₸', compo: 'Мясо, рис, салат, соусы, лепёшка.',                  concept: 'Донер без лаваша, на тарелке.',                 cookTime: '~12 мин' }
+          { name: 'Донер с курицей',      price: '1990 ₸', compo: 'Курица на гриле, овощи, чесночный соус, лаваш.', tags: ['halal','kids'], allergens: ['gluten','milk','sesame'],     concept: 'Главный хит: сочная курица и хрустящие овощи.', cookTime: '~8 мин', photo: 'media/dish-chicken.jpg' },
+          { name: 'Донер с говядиной',    price: '2490 ₸', compo: 'Говядина, маринованный лук, томаты, соус айран.', tags: ['halal'], allergens: ['gluten','milk','sesame'],    concept: 'Для тех, кто любит посытнее.',                 cookTime: '~10 мин' },
+          { name: 'Донер XL',             price: '2990 ₸', compo: 'Двойная порция мяса, сыр, халапеньо.', tags: ['halal','spicy'], allergens: ['gluten','milk','sesame'],               concept: 'Когда голоден по-настоящему.',                  cookTime: '~10 мин' },
+          { name: 'Донер-тарелка',        price: '3290 ₸', compo: 'Мясо, рис, салат, соусы, лепёшка.', tags: ['halal'], allergens: ['gluten','milk','sesame'],                  concept: 'Донер без лаваша, на тарелке.',                 cookTime: '~12 мин' }
         ]
       },
       {
         id: 'burgers', section: 'Бургеры и закуски', color: '#EDE6DB', sub: 'Всё, что удобно взять с собой.',
         items: [
-          { name: 'Чизбургер',            price: '2290 ₸', compo: 'Говяжья котлета, чеддер, соус.',                     concept: 'Классика навынос.', cookTime: '~10 мин', photo: 'media/dish-burger.jpg' },
-          { name: 'Картофель фри',        price: '890 ₸',  compo: 'Картофель фри, соль.',                               concept: 'Хрустящий до самого дома.', cookTime: '~6 мин' },
-          { name: 'Наггетсы, 9 шт.',      price: '1490 ₸', compo: 'Куриные наггетсы, соус на выбор.',                   concept: 'Удобно есть в машине.', cookTime: '~7 мин' }
+          { name: 'Чизбургер',            price: '2290 ₸', compo: 'Говяжья котлета, чеддер, соус.', tags: ['kids'], allergens: ['gluten','milk','egg','sesame'],                     concept: 'Классика навынос.', cookTime: '~10 мин', photo: 'media/dish-burger.jpg' },
+          { name: 'Картофель фри',        price: '890 ₸',  compo: 'Картофель фри, соль.', tags: ['halal','vegan','kids'], allergens: [],                               concept: 'Хрустящий до самого дома.', cookTime: '~6 мин' },
+          { name: 'Наггетсы, 9 шт.',      price: '1490 ₸', compo: 'Куриные наггетсы, соус на выбор.', tags: ['halal','kids'], allergens: ['gluten','egg','milk'],                   concept: 'Удобно есть в машине.', cookTime: '~7 мин' }
         ]
       },
       {
         id: 'drinks', section: 'Напитки', color: '#E6EEF0', sub: 'Холодные и горячие.',
         items: [
-          { name: 'Айран',                price: '490 ₸',  compo: 'Айран 0,5 л.',                                       concept: 'Лучшее к донеру.' },
-          { name: 'Лимонад домашний',     price: '890 ₸',  compo: 'Лимон, мята, сироп, 0,4 л.',                         concept: 'Освежает.' },
-          { name: 'Чай с молоком',        price: '590 ₸',  compo: 'Чёрный чай, молоко, 0,3 л.',                         concept: 'По-казахски.' }
+          { name: 'Айран',                price: '490 ₸',  compo: 'Айран 0,5 л.', tags: ['halal','veg','kids'], allergens: ['milk'],                                       concept: 'Лучшее к донеру.' },
+          { name: 'Лимонад домашний',     price: '890 ₸',  compo: 'Лимон, мята, сироп, 0,4 л.', tags: ['halal','vegan','kids'], allergens: [],                         concept: 'Освежает.' },
+          { name: 'Чай с молоком',        price: '590 ₸',  compo: 'Чёрный чай, молоко, 0,3 л.', tags: ['halal','veg','kids'], allergens: ['milk'],                         concept: 'По-казахски.' }
         ]
       }
     ],
