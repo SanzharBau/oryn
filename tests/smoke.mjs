@@ -159,6 +159,48 @@ await check('казахский язык: страница «Мои брони»
   await p.context().close();
 });
 
+console.log('Замок служебных экранов (база подключена, поддельный сервер)');
+async function livePage(role) {
+  const p = await page();
+  await p.route('**/config.js', (r) => r.fulfill({ contentType: 'text/javascript',
+    body: "var ORYN_BACKEND={supabaseUrl:'https://fake.supabase.co',anonKey:'sb_publishable_test',idleHours:12};" }));
+  await p.route('https://fake.supabase.co/**', (r) => {
+    const u = r.request().url();
+    if (u.includes('/auth/v1/token')) {
+      const ok = (r.request().postData() || '').includes('good');
+      return r.fulfill({ status: ok ? 200 : 400, contentType: 'application/json',
+        body: JSON.stringify(ok ? { access_token: 'a', refresh_token: 'b', expires_in: 3600, user: { email: 'x@y.z' } } : { error: 'bad' }) });
+    }
+    if (u.includes('/rest/v1/staff')) return r.fulfill({ contentType: 'application/json', body: JSON.stringify([{ role }]) });
+    return r.fulfill({ contentType: 'application/json', body: '[]' });
+  });
+  return p;
+}
+for (const url of ['owner.html?id=circus', 'kitchen.html?id=circus']) {
+  await check(url + ': без входа виден только вход, с паролем открывается', async () => {
+    const p = await livePage('hostess'); await open(p, url);
+    assert(await p.isVisible('#sgLogin'), 'нет окна входа');
+    assert(!(await p.isVisible('.page, .kds, main')), 'содержимое видно без входа');
+    await p.fill('#sgEmail', 'a@b.c'); await p.fill('#sgPass', 'wrong'); await p.click('#sgBtn'); await p.waitForTimeout(400);
+    assert(await p.isVisible('#sgLogin'), 'неверный пароль пустил');
+    await p.fill('#sgPass', 'good'); await p.click('#sgBtn'); await p.waitForTimeout(600);
+    if (url.startsWith('owner')) {
+      assert(await p.isVisible('#sgLogin'), 'хостес пустило в кабинет владельца');
+      assert((await p.textContent('#sgErr')).includes('владельца'), 'нет пояснения про роль');
+    } else {
+      assert(!(await p.$('#sgLogin')), 'кухня не открылась после входа');
+    }
+    await p.context().close();
+  });
+}
+await check('owner.html: владелец после входа видит кабинет', async () => {
+  const p = await livePage('owner'); await open(p, 'owner.html?id=circus');
+  await p.fill('#sgEmail', 'a@b.c'); await p.fill('#sgPass', 'good'); await p.click('#sgBtn'); await p.waitForTimeout(600);
+  assert(!(await p.$('#sgLogin')), 'окно входа осталось');
+  assert(await p.isVisible('#kpiGrid'), 'кабинет не показан');
+  await p.context().close();
+});
+
 await check('ни одного запроса к чужим серверам (кроме базы и карт)', async () => {
   const p = await page(); await open(p, 'index.html'); await open(p, 'venue.html?id=circus');
   const strange = p.external.filter((u) => !/supabase\.co|2gis|yandex|google\.com\/maps|api\.qrserver/.test(u));
