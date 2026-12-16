@@ -4,9 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Меню</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Jost:wght@300;400;500&display=swap">
+  <link rel="preload" href="fonts/jost-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="fonts/fonts.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -27,6 +26,9 @@
 
   <!-- Кнопки-фильтры разделов -->
   <div class="filters" id="filters"></div>
+
+  <!-- Фильтр по меткам и аллергенам. Показывается, только если у блюд есть метки. -->
+  <div class="diet-filter" id="dietFilter" hidden></div>
 
   <!-- Сообщение о блюдах на стопе. Пусто — блок не показывается. -->
   <div class="stop-note" id="stopNote"></div>
@@ -53,6 +55,7 @@
         <div id="dishNutrition"></div>
         <div class="block-label">Состав</div>
         <p id="dishCompo"></p>
+        <div id="dishTags"></div>
         <div id="dishStop"></div>
         <div id="dishOrder"></div>
       </div>
@@ -139,10 +142,12 @@
       section.items.forEach(function (dish) {
         var card = document.createElement('div');
         card.className = 'card' + (dish.stop ? ' stopped' : '');
+        card._dish = dish;
         card.innerHTML =
           dishImageHtml(dish, section.color, 'in-card') +
           '<h3>' + esc(dish.name) + '</h3>' +
           '<div class="desc">' + esc(dish.compo) + '</div>' +
+          dishTagsHtml(dish) +
           '<div class="price">' + esc(dish.price) + '</div>' +
           '<div class="more">Подробнее &rarr;</div>' +
           addButtonHtml(dish);
@@ -170,6 +175,61 @@
       });
       filters.appendChild(button);
     });
+
+
+    /* ------------------------------------------------------------------------
+       2.5. ФИЛЬТР ПО МЕТКАМ И АЛЛЕРГЕНАМ
+       ------------------------------------------------------------------------
+       «Показать только» — блюдо должно иметь все выбранные метки.
+       «Без» — блюдо скрывается, если в нём есть аллерген ИЛИ данных об
+       аллергенах нет (лучше скрыть, чем ошибиться).
+       ------------------------------------------------------------------------ */
+    (function () {
+      if (!venueHasDishTags(venue)) return;
+      var host = document.getElementById('dietFilter');
+      var want = {}, avoid = {};
+      function chips(map, kind) {
+        return Object.keys(map).map(function (k) {
+          return '<button type="button" class="vf" data-kind="' + kind + '" data-k="' + k + '">' + (kind === 'avoid' ? 'Без: ' : '') + map[k] + '</button>';
+        }).join('');
+      }
+      host.innerHTML =
+        '<div class="df-row"><span>Показать только</span>' + chips({ halal: 'Халяль', veg: 'Вегетарианское', kids: 'Детям' }, 'want') + '</div>' +
+        '<div class="df-row"><span>Исключить</span>' + chips({ gluten: 'Глютен', milk: 'Молоко', nuts: 'Орехи', egg: 'Яйца', sesame: 'Кунжут' }, 'avoid') + '</div>' +
+        '<div class="df-note" id="dfNote"></div>';
+      host.hidden = false;
+
+      function apply() {
+        var anyAvoid = Object.keys(avoid).length, hidden = 0;
+        document.querySelectorAll('.card').forEach(function (card) {
+          var d = card._dish; if (!d) return;
+          var ok = true, tags = d.tags || [];
+          Object.keys(want).forEach(function (k) {
+            if (k === 'veg' ? !(tags.indexOf('veg') !== -1 || tags.indexOf('vegan') !== -1) : tags.indexOf(k) === -1) ok = false;
+          });
+          Object.keys(avoid).forEach(function (a) {
+            if (!d.allergens || d.allergens.indexOf(a) !== -1) ok = false;
+          });
+          card.style.display = ok ? '' : 'none';
+          if (!ok) hidden++;
+        });
+        document.querySelectorAll('.menu-grid').forEach(function (g) {
+          var vis = g.querySelectorAll('.card:not([style*="none"])').length;
+          g.previousElementSibling.style.display = g.previousElementSibling.previousElementSibling.style.display = vis ? '' : 'none';
+          g.style.display = vis ? '' : 'none';
+        });
+        document.getElementById('dfNote').textContent = (Object.keys(want).length || anyAvoid)
+          ? (hidden ? 'Скрыто блюд: ' + hidden + '. ' : '') + (anyAvoid ? 'Блюда без данных об аллергенах тоже скрыты. Если есть аллергия, уточните у официанта.' : '')
+          : '';
+      }
+      host.addEventListener('click', function (e) {
+        var b = e.target.closest('.vf'); if (!b) return;
+        var map = b.getAttribute('data-kind') === 'want' ? want : avoid, k = b.getAttribute('data-k');
+        if (map[k]) delete map[k]; else map[k] = 1;
+        b.classList.toggle('on', !!map[k]);
+        apply();
+      });
+    })();
 
 
     /* ------------------------------------------------------------------------
@@ -258,6 +318,7 @@
       document.getElementById('dishLead').innerHTML = highlightHtml(dish.concept, dish.highlight);
       document.getElementById('dishNutrition').innerHTML = nutritionHtml(dish.nutrition);
       document.getElementById('dishCompo').textContent = dish.compo;
+      document.getElementById('dishTags').innerHTML = dishTagsHtml(dish) + dishAllergensHtml(dish);
 
       /* Блюдо на стопе — говорим об этом прямо, а не прячем карточку */
       document.getElementById('dishStop').innerHTML = dish.stop

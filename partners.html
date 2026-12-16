@@ -4,9 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Для заведений — Orын</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Jost:wght@300;400;500&display=swap">
+  <link rel="preload" href="fonts/jost-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="fonts/fonts.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -212,7 +211,8 @@
     if (!founders) {
       foundersHost.style.display = 'none';
     } else {
-      var taken = Object.keys(venues).length;
+      /* Демо-заведения (circus, doner) места не занимают: считаем по founders.taken. */
+      var taken = typeof founders.taken === 'number' ? founders.taken : Object.keys(venues).length;
       var left = Math.max(0, founders.limit - taken);
       foundersHost.innerHTML =
         '<div class="pt-founders-inner">' +
@@ -273,7 +273,7 @@
       ['Вы берёте процент с броней или с чека?', 'Нет. Только абонплата по тарифу. Сколько бы гостей ни пришло через Orын — платите одинаково.'],
       ['Куда приходят брони?', 'В WhatsApp заведения — готовым сообщением: дата, время, гости, стол, имя и телефон. Позже — ещё и в кабинет хостес.'],
       ['Как гость платит депозит?', 'Напрямую вам — на Kaspi или через ваш эквайринг. Деньги гостей через нас не проходят.'],
-      ['Нужно менять кассу или ставить программу?', 'Нет. Для старта хватает WhatsApp. Подключение кассы (iiko, Poster, r_keeper) — по желанию, на тарифе «Живой зал».'],
+      ['Нужно менять кассу или ставить программу?', 'Нет. Для старта хватает WhatsApp. Подключение кассы (iiko, Poster, r_keeper) — по желанию, на тарифе «Макс».'],
       ['Кто будет вести страницу?', 'При подключении всё собираем мы. Потом меню, акции и события меняем по вашему сообщению, а позже — вы сами в кабинете.'],
       ['Можно отключиться?', 'Да, в любой момент. Месяц, который вы оплатили, работает до конца.']
     ];

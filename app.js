@@ -314,14 +314,17 @@ function heroVideoSrc(el) {
 }
 
 function heroVideoHtml(video, label) {
-  var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var conn = navigator.connection || {};
+  /* Экономия трафика или медленная сеть: остаётся кадр-заставка, видео не качаем */
+  var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+             conn.saveData === true || /(^|-)2g$/.test(conn.effectiveType || '');
   var src = (NARROW_SCREEN.matches && video.tall) || video.wide || video.tall;
 
   return '<video class="hero-video" src="' + esc(src) + '"' +
            ' data-wide="' + esc(video.wide || '') + '" data-tall="' + esc(video.tall || '') + '"' +
            (video.poster ? ' poster="' + esc(video.poster) + '"' : '') +
            (calm ? '' : ' autoplay loop') +
-           ' muted playsinline preload="auto" aria-label="' + esc(label) + '"></video>';
+           ' muted playsinline preload="' + (calm ? 'none' : 'metadata') + '" aria-label="' + esc(label) + '"></video>';
 }
 
 /* Форма экрана изменилась — подменяем ролик, если нужен другой */
@@ -647,6 +650,7 @@ function renderSidebar(venue) {
           '<a href="#" id="sideBookBtn">Забронировать стол</a>'
         : '<a href="' + pageUrl('venue', id) + '">О заведении</a>' +
           '<a href="' + pageUrl('menu', id) + '">Меню и заказ навынос</a>') +
+      '<a href="my.html">Мои брони</a>' +
       '<a href="index.html">Другие заведения</a>' +
     '</nav>';
 
@@ -967,6 +971,132 @@ function buildTimeList(from, to, step) {
   return list;
 }
 
+/* ============================================================================
+   ГОСТЬ НА ЭТОМ УСТРОЙСТВЕ
+   ----------------------------------------------------------------------------
+   Чтобы гостю не вводить одно и то же каждый раз:
+   • имя и телефон после первой брони подставляются в форму сами;
+   • все брони с этого телефона видны на странице «Мои брони» (my.html).
+   Хранится только в браузере гостя (localStorage), на сервер отдельно
+   не уходит. Стереть можно кнопкой «Забыть меня» на my.html.
+   ============================================================================ */
+var GuestDevice = (function () {
+  function read(key, fallback) {
+    try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
+  }
+  function write(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* приватный режим */ }
+  }
+  return {
+    me: function () { return read('oryn.me', null); },
+    remember: function (name, phone) { if (name && phone) write('oryn.me', { name: name, phone: phone }); },
+    forgetMe: function () { try { localStorage.removeItem('oryn.me'); } catch (e) {} },
+    /* Короткая запись о брони: подробности и статус my.html берёт из базы по id */
+    bookings: function () { return read('oryn.my', []); },
+    addBooking: function (venue, b) {
+      if (!b || !b.id || b.id === 'x') return;
+      var list = read('oryn.my', []).filter(function (x) { return x.id !== b.id; });
+      list.push({ id: b.id, venueId: venue.id, date: b.date, time: b.time, guests: b.guests,
+                  table: b.tableId || null, waitlist: b.status === 'waitlist', at: Date.now() });
+      write('oryn.my', list.slice(-30));
+    },
+    forgetAll: function () {
+      try { localStorage.removeItem('oryn.me'); localStorage.removeItem('oryn.my'); } catch (e) {}
+    }
+  };
+})();
+
+/* Телефон по ходу набора: «+7 701 234 56 78». 8 в начале → +7. */
+function formatPhoneKz(raw) {
+  var d = onlyDigits(raw);
+  if (!d) return '';
+  if (d[0] === '8') d = '7' + d.slice(1);
+  if (d[0] !== '7') d = '7' + d;
+  d = d.slice(0, 11);
+  var parts = [d.slice(1, 4), d.slice(4, 7), d.slice(7, 9), d.slice(9, 11)].filter(Boolean);
+  return '+7' + (parts.length ? ' ' + parts.join(' ') : '');
+}
+function attachPhoneMask(input) {
+  if (!input || input.dataset.mask) return;
+  input.dataset.mask = '1';
+  input.addEventListener('input', function () {
+    var atEnd = input.selectionStart === input.value.length;
+    var formatted = formatPhoneKz(input.value);
+    if (atEnd && formatted !== input.value) input.value = formatted;
+  });
+  input.addEventListener('blur', function () { if (input.value) input.value = formatPhoneKz(input.value); });
+}
+
+/* «Открыто сейчас» по строке часов вида «Ежедневно 10:00–00:00».
+   Если часы записаны иначе (по дням, «круглосуточно») — молчим. */
+function openState(venue, now) {
+  var text = String(((venue || {}).contacts || {}).hours || '');
+  if (/круглосуточно/i.test(text)) return { open: true, label: 'Открыто круглосуточно' };
+  var m = text.match(/(\d{1,2}):(\d{2})\s*[–—-]\s*(\d{1,2}):(\d{2})/);
+  if (!m || /пн|вт|ср|чт|пт|сб|вс/i.test(text.replace(/ежедневно/i, ''))) return null;
+  now = now || new Date();
+  var from = +m[1] * 60 + +m[2], to = +m[3] * 60 + +m[4], cur = now.getHours() * 60 + now.getMinutes();
+  if (to <= from) to += 1440;                       // работает за полночь
+  var open = (cur >= from && cur < to) || (cur + 1440 >= from && cur + 1440 < to);
+  var close = m[3].padStart(2, '0') + ':' + m[4], start = m[1].padStart(2, '0') + ':' + m[2];
+  return open ? { open: true, label: 'Открыто до ' + close }
+              : { open: false, label: 'Закрыто · откроется в ' + start };
+}
+
+/* Текст для друзей: куда, когда, адрес и ссылка на заведение */
+function bookingShareText(venue, b) {
+  var c = venue.contacts || {};
+  var url = new URL(pageUrl('venue', venue.id), location.href).href;
+  if (/^file:/.test(url)) url = '';
+  return 'Встречаемся в ' + venue.name + ' — ' + prettyDate(b.date) + ', ' + b.time +
+    (b.guests ? ' (' + b.guests + ' ' + guestWord(b.guests) + ')' : '') + '.' +
+    (c.address ? '\nАдрес: ' + c.address : '') +
+    (c.map2gis ? '\nКак добраться: ' + c.map2gis : '') +
+    (url ? '\n' + url : '');
+}
+function shareBooking(venue, b) {
+  var text = bookingShareText(venue, b);
+  if (navigator.share) {
+    navigator.share({ title: venue.name, text: text }).catch(function () {});
+  } else {
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  }
+}
+
+/* Быстрые даты над календарём: «Сегодня · Завтра · пт 18» */
+function quickDatesHtml(targetId) {
+  var out = [];
+  for (var i = 0; i < 4; i++) {
+    var d = new Date(); d.setDate(d.getDate() + i);
+    var iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    var label = i === 0 ? 'Сегодня' : i === 1 ? 'Завтра' : ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'][d.getDay()] + ' ' + d.getDate();
+    out.push('<button type="button" class="qd" data-date="' + iso + '" data-for="' + targetId + '">' + label + '</button>');
+  }
+  return '<div class="quick-dates" role="group" aria-label="Быстрый выбор даты">' + out.join('') + '</div>';
+}
+/* Время по умолчанию: вечером 19:00, а сегодня — не раньше, чем через полчаса.
+   force=false — меняем только если выбранное время уже прошло. */
+function pickSensibleTime(force) {
+  var sel = document.getElementById('bkTime'), date = document.getElementById('bkDate').value;
+  if (!sel) return;
+  var opts = Array.prototype.map.call(sel.options, function (o) { return o.value; });
+  var min = '00:00';
+  if (date === todayISO()) {
+    var d = new Date(Date.now() + 30 * 60000);
+    min = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    if (d.getDate() !== new Date().getDate()) min = '99:99';
+  }
+  if (!force && sel.value >= min) return;
+  var want = opts.filter(function (t) { return t >= min && t >= '19:00'; })[0] ||
+             opts.filter(function (t) { return t >= min; })[0];
+  if (want) sel.value = want;
+}
+function syncQuickDates(input) {
+  document.querySelectorAll('.qd[data-for="' + input.id + '"]').forEach(function (b) {
+    b.classList.toggle('on', b.getAttribute('data-date') === input.value);
+  });
+}
+
 function createBookingModal(venue) {
   var cfg = venue.booking || {};
   var times = buildTimeList(cfg.timeFrom || '10:00', cfg.timeTo || '23:00', cfg.step || 30);
@@ -991,6 +1121,7 @@ function createBookingModal(venue) {
         '<h2 id="bookingTitle">Бронирование стола</h2>' +
         '<div class="modal-sub" id="bookingSub"></div>' +
 
+        quickDatesHtml('bkDate') +
         '<div class="row2">' +
           '<div class="field">' +
             '<label for="bkDate">Дата</label>' +
@@ -1007,6 +1138,7 @@ function createBookingModal(venue) {
           '<select id="bkGuests">' + guestOptions + '</select>' +
         '</div>' +
 
+        '<div class="me-note" id="bkMeNote" style="display:none"></div>' +
         '<div class="field">' +
           '<label for="bkName">Имя</label>' +
           '<input type="text" id="bkName" placeholder="Как к вам обращаться" autocomplete="name">' +
@@ -1017,14 +1149,17 @@ function createBookingModal(venue) {
           '<input type="tel" id="bkPhone" placeholder="+7 701 234 56 78" autocomplete="tel">' +
         '</div>' +
 
-        '<div class="field">' +
-          '<label for="bkNote">Пожелания <span class="field-opt">— необязательно</span></label>' +
-          '<input type="text" id="bkNote" maxlength="200" placeholder="День рождения, детский стул, аллергия…">' +
-        '</div>' +
-
-        '<div class="field" id="bkBirthdayField">' +
-          '<label for="bkBirthday">День рождения <span class="field-opt">— необязательно, пришлём подарок</span></label>' +
-          '<input type="date" id="bkBirthday">' +
+        /* Необязательное спрятано: короткая форма меньше пугает */
+        '<button type="button" class="more-toggle" id="bkMoreBtn" aria-expanded="false" aria-controls="bkMore">+ Пожелание или день рождения</button>' +
+        '<div id="bkMore" hidden>' +
+          '<div class="field">' +
+            '<label for="bkNote">Пожелания <span class="field-opt">— необязательно</span></label>' +
+            '<input type="text" id="bkNote" maxlength="200" placeholder="День рождения, детский стул, аллергия…">' +
+          '</div>' +
+          '<div class="field" id="bkBirthdayField">' +
+            '<label for="bkBirthday">День рождения <span class="field-opt">— необязательно, пришлём подарок</span></label>' +
+            '<input type="date" id="bkBirthday">' +
+          '</div>' +
         '</div>' +
         '<div class="dep-note" id="bookingDeposit"></div>' +
         '<div class="offer-note" id="bookingOffer" style="display:none"></div>' +
@@ -1034,6 +1169,7 @@ function createBookingModal(venue) {
         '<label class="consent"><input type="checkbox" id="bkConsent"> <span>Согласен(на) на обработку персональных данных. ' +
           '<a href="' + pageUrl('privacy', venue.id) + '" target="_blank" rel="noopener">Как мы их храним</a></span></label>' +
         '<div class="form-error" id="bookingError"></div>' +
+        '<div id="bookingFallback"></div>' +
         '<button class="btn" id="bookingSubmit">Отправить заявку</button>' +
       '</div>' +
 
@@ -1044,6 +1180,11 @@ function createBookingModal(venue) {
         '<p>Администратор свяжется с вами для подтверждения.</p>' +
         '<div class="done-box" id="bookingSummary"></div>' +
         '<a class="btn" id="bookingIcs" download="bron.ics">Добавить в календарь</a>' +
+        '<div class="done-actions">' +
+          '<button type="button" class="btn btn-ghost" id="bookingShare">Позвать друзей</button>' +
+          '<a class="btn btn-ghost" id="bookingRoute" target="_blank" rel="noopener">Как добраться</a>' +
+        '</div>' +
+        '<a class="link-more done-my" href="my.html">Все мои брони</a>' +
         '<button class="btn btn-ghost" id="bookingDoneBtn">Готово</button>' +
       '</div>' +
     '</div>';
@@ -1063,6 +1204,32 @@ function createBookingModal(venue) {
   /* Поставили галочку согласия — убираем напоминание о ней */
   document.getElementById('bkConsent').addEventListener('change', function () {
     if (this.checked) document.getElementById('bookingError').textContent = '';
+  });
+
+  /* Быстрые даты, маска телефона, «ещё поля», «не вы?» */
+  var bkDate = document.getElementById('bkDate');
+  overlay.querySelectorAll('.qd[data-for="bkDate"]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      bkDate.value = b.getAttribute('data-date');
+      bkDate.dispatchEvent(new Event('change'));
+    });
+  });
+  bkDate.addEventListener('change', function () { syncQuickDates(bkDate); pickSensibleTime(false); });
+  attachPhoneMask(document.getElementById('bkPhone'));
+  document.getElementById('bkMoreBtn').addEventListener('click', function () {
+    var box = document.getElementById('bkMore');
+    box.hidden = !box.hidden;
+    this.setAttribute('aria-expanded', String(!box.hidden));
+    this.textContent = box.hidden ? '+ Пожелание или день рождения' : '− Скрыть пожелания';
+  });
+  document.getElementById('bkMeNote').addEventListener('click', function (e) {
+    if (!e.target.closest('[data-forget]')) return;
+    e.preventDefault();
+    GuestDevice.forgetMe();
+    document.getElementById('bkName').value = '';
+    document.getElementById('bkPhone').value = '';
+    this.style.display = 'none';
+    document.getElementById('bkName').focus();
   });
 
   /* Предупреждаем о депозите заранее, пока гость заполняет форму */
@@ -1121,6 +1288,22 @@ function bookingErrorText(err, venue) {
   return 'Не получилось отправить заявку. Проверьте интернет и попробуйте ещё раз' + (tel ? ' или позвоните: ' + tel : '');
 }
 
+/* Сбой связи с базой: заявку не теряем — предлагаем отправить её в WhatsApp
+   заведения готовым текстом или позвонить. Для кодов вроде «стол занят» это не нужно. */
+function bookingFallbackHtml(err, venue, b) {
+  if (err && err.code) return '';
+  var c = venue.contacts || {}, parts = [];
+  var text = 'Здравствуйте! Хочу забронировать' + (b.tableId ? ' стол ' + b.tableId : ' стол') + ' в «' + venue.name + '»: ' +
+             prettyDate(b.date) + ', ' + b.time + ', ' + b.guests + ' ' + guestWord(b.guests) + '. Имя: ' + b.name +
+             (b.note ? '. ' + b.note : '') + '.';
+  if (onlyDigits(c.whatsapp || '').length >= 10) {
+    parts.push('<a class="btn btn-ghost" target="_blank" rel="noopener" href="' + esc(waUrl(c.whatsapp, text)) + '">Отправить заявку в WhatsApp</a>');
+  }
+  var tel = venuePhone(venue);
+  if (tel) parts.push('<a class="btn btn-ghost" href="tel:+' + onlyDigits(tel) + '">Позвонить: ' + esc(tel) + '</a>');
+  return parts.length ? '<div class="done-actions one">' + parts.join('') + '</div>' : '';
+}
+
 function updateDepositNote(venue) {
   if (bookingMode === 'waitlist') return;
   var amount = depositFor(venue, {
@@ -1171,7 +1354,25 @@ function openBooking(table, preset) {
     }
   }
 
+  if (!table && !(preset && preset.guests)) document.getElementById('bkGuests').value = '2';
+  if (!(preset && preset.time)) pickSensibleTime(true);
+  syncQuickDates(dateInput);
+
+  /* Имя и телефон с прошлой брони на этом устройстве */
+  var me = GuestDevice.me(), meNote = document.getElementById('bkMeNote');
+  var nameInput = document.getElementById('bkName'), phoneInput = document.getElementById('bkPhone');
+  if (me && !nameInput.value && !phoneInput.value) {
+    nameInput.value = me.name; phoneInput.value = formatPhoneKz(me.phone);
+  }
+  if (me && nameInput.value === me.name) {
+    meNote.innerHTML = 'Заполнили по прошлой брони. <a href="#" data-forget>Не вы?</a>';
+    meNote.style.display = '';
+  } else {
+    meNote.style.display = 'none';
+  }
+
   document.getElementById('bookingError').textContent = '';
+  document.getElementById('bookingFallback').innerHTML = '';
   document.getElementById('bookingForm').style.display = '';
   document.getElementById('bookingDone').style.display = 'none';
   bookingOpenedAt = Date.now();
@@ -1210,13 +1411,19 @@ function submitBooking(venue) {
   var errorBox = document.getElementById('bookingError');
 
   /* Показать ошибку и остановить отправку */
-  function showError(text) { errorBox.textContent = text; return false; }
+  function showError(text, fieldId) {
+    errorBox.textContent = text;
+    var f = fieldId && document.getElementById(fieldId);
+    if (f) { f.focus(); f.classList.add('bad'); f.addEventListener('input', function () { f.classList.remove('bad'); }, { once: true }); }
+    errorBox.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    return false;
+  }
 
   /* --- Проверки по порядку: первая же ошибка останавливает отправку --- */
-  if (!date)                          return showError('Выберите дату');
-  if (date < todayISO())              return showError('Эта дата уже прошла');
-  if (name.length < 2)                return showError('Введите имя');
-  if (onlyDigits(phone).length < 10)  return showError('Введите телефон полностью');
+  if (!date)                          return showError('Выберите дату', 'bkDate');
+  if (date < todayISO())              return showError('Эта дата уже прошла', 'bkDate');
+  if (name.length < 2)                return showError('Введите имя', 'bkName');
+  if (onlyDigits(phone).length < 10)  return showError('Введите телефон полностью', 'bkPhone');
   var consent = document.getElementById('bkConsent');
   if (consent && !consent.checked)    return showError('Отметьте согласие на обработку персональных данных');
 
@@ -1224,7 +1431,7 @@ function submitBooking(venue) {
   if (date === todayISO()) {
     var now = new Date();
     var nowStr = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
-    if (time < nowStr) return showError('Это время сегодня уже прошло');
+    if (time < nowStr) return showError('Это время сегодня уже прошло', 'bkTime');
   }
 
   /* --- Собираем заявку --- */
@@ -1272,9 +1479,13 @@ function submitBooking(venue) {
     booking.createdAt = saved.createdAt;
     bookings.push(booking);
     bookingSpamMark();
+    GuestDevice.remember(name, phone);
+    GuestDevice.addBooking(venue, booking);
     showBookingDone(venue, booking);
   }).catch(function (err) {
     showError(bookingErrorText(err, venue));
+    var fb = document.getElementById('bookingFallback');
+    if (fb) fb.innerHTML = bookingFallbackHtml(err, venue, booking);
     if (err && err.code === 'table_taken' && typeof window.onBookingRejected === 'function') window.onBookingRejected(booking);
   }).then(function () {
     submitBtn.disabled = false;
@@ -1323,6 +1534,16 @@ function showBookingDone(venue, booking, silent) {
   }
   document.getElementById('bookingIcs').style.display = booking.status === 'waitlist' ? 'none' : '';
 
+  /* Позвать друзей и маршрут */
+  var shareBtn = document.getElementById('bookingShare');
+  shareBtn.onclick = function () { shareBooking(venue, booking); };
+  shareBtn.style.display = booking.status === 'waitlist' ? 'none' : '';
+  var route = document.getElementById('bookingRoute'), map = (venue.contacts || {}).map2gis;
+  if (map) route.href = map;
+  route.style.display = map ? '' : 'none';
+  route.parentNode.classList.toggle('one', !map || booking.status === 'waitlist');
+  document.querySelector('#bookingDone .done-my').style.display = silent ? 'none' : '';
+
   document.getElementById('bookingForm').style.display = 'none';
   document.getElementById('bookingDone').style.display = '';
 
@@ -1365,6 +1586,34 @@ function icsLink(venue, b) {
 /* Есть фото — показываем фото, нет — цветную заглушку в цвете раздела.
    Фото добавляются по одному, вёрстку править не нужно.
    place — где рисуем: 'in-card', 'in-reco' или 'in-modal'. */
+/* ============================================================================
+   МЕТКИ БЛЮД: халяль, вегетарианское, для детей, аллергены
+   ----------------------------------------------------------------------------
+   Данные — поля tags и allergens у блюда в venues.js (даёт ресторан).
+   ============================================================================ */
+var DISH_TAGS = {
+  halal: 'Халяль', veg: 'Вегетарианское', vegan: 'Веган', kids: 'Детям', spicy: 'Острое'
+};
+var DISH_ALLERGENS = {
+  gluten: 'Глютен', milk: 'Молоко', egg: 'Яйца', nuts: 'Орехи',
+  fish: 'Рыба', seafood: 'Морепродукты', soy: 'Соя', sesame: 'Кунжут'
+};
+function dishTagsHtml(dish) {
+  var out = (dish.tags || []).filter(function (t) { return DISH_TAGS[t]; }).map(function (t) {
+    return '<span class="dtag dtag-' + t + '">' + DISH_TAGS[t] + '</span>';
+  });
+  return out.length ? '<div class="dtags">' + out.join('') + '</div>' : '';
+}
+function dishAllergensHtml(dish) {
+  if (!dish.allergens) return '';
+  var list = dish.allergens.filter(function (a) { return DISH_ALLERGENS[a]; }).map(function (a) { return DISH_ALLERGENS[a]; });
+  return '<div class="dallergens"><b>Аллергены:</b> ' + (list.length ? esc(list.join(', ')) : 'нет в составе') +
+         '. Если есть аллергия, уточните у официанта.</div>';
+}
+function venueHasDishTags(venue) {
+  return (venue.menu || []).some(function (s) { return s.items.some(function (d) { return d.tags && d.tags.length; }); });
+}
+
 function dishImageHtml(dish, color, place) {
   /* Плашка «СТОП» поверх картинки, если блюдо кончилось */
   var stop = dish.stop ? '<span class="dish-stop">СТОП</span>' : '';

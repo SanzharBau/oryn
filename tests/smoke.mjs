@@ -1,0 +1,172 @@
+/* ============================================================================
+   Автопроверка сайта Orын: главные сценарии гостя в настоящем браузере.
+   Запуск:  cd tests && npm i && npx playwright install chromium && npm test
+   Локально с готовым Chrome:  CHROME_PATH=/usr/bin/google-chrome npm test
+   Сайт поднимается сам (демо-режим, без базы). Любой провал = код 1.
+   Что проверяется: страницы открываются без ошибок, бронь, перенос и отмена,
+   «Мои брони», метки блюд, сбой базы (запасной вариант), казахский язык,
+   отсутствие запросов к чужим серверам шрифтов.
+   ============================================================================ */
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import { chromium } from 'playwright';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+  '.jpg': 'image/jpeg', '.png': 'image/png', '.mp4': 'video/mp4', '.woff2': 'font/woff2', '.json': 'application/json' };
+
+let failed = 0;
+const ok = (name) => console.log('  ✓ ' + name);
+const bad = (name, why) => { failed++; console.log('  ✗ ' + name + (why ? '  →  ' + why : '')); };
+async function check(name, fn) { try { await fn(); ok(name); } catch (e) { bad(name, String(e.message || e).split('\n')[0]); } }
+const assert = (cond, msg) => { if (!cond) throw new Error(msg || 'assert'); };
+
+/* --- 1. Статические проверки: синтаксис скриптов, ссылки на файлы, шрифты --- */
+console.log('Файлы');
+const jsFiles = fs.readdirSync(ROOT).filter((f) => f.endsWith('.js'));
+for (const f of jsFiles) await check('синтаксис ' + f, () => { new vm.Script(fs.readFileSync(path.join(ROOT, f), 'utf8'), { filename: f }); });
+const htmlFiles = fs.readdirSync(ROOT).filter((f) => f.endsWith('.html'));
+await check('ссылки на свои файлы в ' + htmlFiles.length + ' страницах', () => {
+  const missing = [];
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    for (const m of html.matchAll(/(?:src|href)="([^"#?:]+\.(?:js|css|html|jpg|png|svg|mp4|woff2))(?:[?#][^"]*)?"/g)) {
+      if (!fs.existsSync(path.join(ROOT, m[1]))) missing.push(f + ' → ' + m[1]);
+    }
+  }
+  assert(!missing.length, missing.join('; '));
+});
+await check('нет чужих серверов шрифтов', () => {
+  const hit = htmlFiles.filter((f) => /fonts\.(googleapis|gstatic)\.com/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
+  assert(!hit.length, hit.join(', '));
+});
+await check('в config.js нет секретного ключа', () => {
+  const c = fs.readFileSync(path.join(ROOT, 'config.js'), 'utf8');
+  assert(!/service_role\s*['"]?\s*:\s*['"]ey/.test(c) && !/sb_secret_/.test(c), 'секретный ключ в config.js');
+});
+
+/* --- 2. Сайт в браузере --- */
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(req.url.split('?')[0]); if (p === '/') p = '/index.html';
+  const file = path.join(ROOT, p);
+  if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end('404'); }
+  res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+  fs.createReadStream(file).pipe(res);
+}).listen(0);
+const BASE = 'http://127.0.0.1:' + server.address().port + '/';
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox'] });
+async function page(opts = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, ...opts });
+  const p = await ctx.newPage();
+  p.errors = []; p.external = [];
+  p.on('pageerror', (e) => p.errors.push(e.message));
+  p.on('console', (m) => { if (m.type() === 'error' && !/favicon|404/.test(m.text())) p.errors.push(m.text()); });
+  p.on('request', (r) => { if (!r.url().startsWith(BASE) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) p.external.push(r.url()); });
+  return p;
+}
+const open = async (p, url) => { await p.goto(BASE + url); await p.waitForTimeout(900); };
+
+console.log('Страницы открываются без ошибок');
+const PAGES = ['index.html', 'venue.html?id=circus', 'venue.html?id=doner', 'menu.html?id=circus', 'menu.html?id=doner', 'events.html',
+  'group.html', 'partners.html', 'privacy.html', 'my.html', 'banquet.html?id=circus', 'hostess.html?id=circus', 'guests.html?id=circus',
+  'owner.html?id=circus', 'kitchen.html?id=circus', 'reports.html?id=circus', 'booking.html?id=circus&b=nope'];
+for (const url of PAGES) await check(url, async () => {
+  const p = await page(); await open(p, url);
+  assert(!p.errors.length, p.errors[0]);
+  assert((await p.evaluate(() => document.body.innerText.length)) > 80, 'страница пустая');
+  await p.context().close();
+});
+
+console.log('Сценарии гостя');
+await check('бронь: форма, автозаполнение, «Мои брони», перенос, отмена', async () => {
+  const p = await page(); await open(p, 'venue.html?id=circus');
+  await p.evaluate(() => openBooking(null));
+  await p.click('.qd >> nth=1');
+  await p.fill('#bkName', 'Айгерим'); await p.type('#bkPhone', '87012345678');
+  assert((await p.inputValue('#bkPhone')) === '+7 701 234 56 78', 'маска телефона');
+  await p.check('#bkConsent'); await p.waitForTimeout(1700);
+  await p.click('#bookingSubmit'); await p.waitForSelector('#bookingDone', { state: 'visible' });
+  assert((await p.textContent('#bookingSummary')).includes('Айгерим'), 'экран «заявка принята»');
+  const id = await p.evaluate(() => JSON.parse(localStorage.getItem('oryn.my'))[0].id);
+
+  await open(p, 'venue.html?id=circus'); await p.evaluate(() => openBooking(null));
+  assert((await p.inputValue('#bkName')) === 'Айгерим', 'автозаполнение имени');
+
+  await open(p, 'my.html');
+  assert((await p.textContent('#myList')).includes('Circus Koktem'), '«Мои брони» показывает бронь');
+
+  await open(p, 'booking.html?id=circus&b=' + id);
+  await p.click('[data-edit]'); await p.click('#gxEdit .qd >> nth=2'); await p.selectOption('#gxTime', '20:00'); await p.click('#gxMove');
+  await p.waitForSelector('.gx-moved');
+  assert((await p.textContent('.gx-when')).includes('20:00'), 'время после переноса');
+
+  await p.click('[data-answer="cancel"]'); await p.click('[data-answer="cancel"]');
+  await p.waitForSelector('text=Бронь отменена');
+  assert(!p.errors.length, p.errors[0]);
+  await p.context().close();
+});
+
+await check('занятый стол: перенос на то же время не проходит', async () => {
+  const p = await page(); await open(p, 'venue.html?id=circus');
+  const res = await p.evaluate(async () => {
+    const t = venues.circus.hall.tables[0], d = todayISO(), later = '2099-01-01';
+    const a = await OrynStore.create({ venueId: 'circus', venue: 'x', table: t.id, tableId: t.id, date: later, time: '19:00', guests: 2, name: 'А', phone: '+7 701 111 11 11', source: 'site' });
+    const b = await OrynStore.create({ venueId: 'circus', venue: 'x', table: t.id, tableId: t.id, date: later, time: '22:00', guests: 2, name: 'Б', phone: '+7 701 222 22 22', source: 'site' });
+    return OrynStore.guestReschedule(b.id, later, '19:30', 2);
+  });
+  assert(res === 'table_taken', 'ожидали table_taken, получили ' + res);
+  await p.context().close();
+});
+
+await check('меню: метки и фильтр (халяль + без молока)', async () => {
+  const p = await page(); await open(p, 'menu.html?id=doner');
+  await p.click('#dietFilter .vf[data-k="halal"]'); await p.click('#dietFilter .vf[data-k="milk"]');
+  const shown = await p.$$eval('.card', (c) => c.filter((x) => x.style.display !== 'none').map((x) => x.querySelector('h3').textContent));
+  assert(shown.includes('Картофель фри') && !shown.includes('Айран') && !shown.includes('Донер с курицей'), 'показано: ' + shown.join(', '));
+  await p.context().close();
+});
+
+await check('главная: фильтр «Навынос» и «Открыто сейчас»', async () => {
+  const p = await page(); await open(p, 'index.html');
+  assert((await p.$$('#venuesGrid .venue-card')).length >= 2, 'нет плиток');
+  await p.click('#venueFilters .vf[data-f="takeaway"]');
+  assert((await p.$$('#venuesGrid .venue-card:not(.soon-card)')).length >= 1, 'пусто после фильтра');
+  await p.context().close();
+});
+
+await check('сбой базы: заявка не теряется, есть WhatsApp и телефон', async () => {
+  const p = await page(); await open(p, 'venue.html?id=circus');
+  await p.evaluate(() => {
+    venues.circus.contacts.whatsapp = '77011234567'; venues.circus.contacts.phone = '+7 701 123 45 67';
+    OrynStore.create = () => Promise.reject(new Error('network'));
+    openBooking(null);
+  });
+  await p.fill('#bkName', 'Айгерим'); await p.fill('#bkPhone', '+7 701 234 56 78'); await p.check('#bkConsent'); await p.waitForTimeout(1700);
+  await p.click('#bookingSubmit'); await p.waitForSelector('#bookingFallback a');
+  const links = await p.$$eval('#bookingFallback a', (a) => a.map((x) => x.href));
+  assert(links.some((l) => l.startsWith('https://wa.me/77011234567')) && links.some((l) => l.startsWith('tel:')), links.join(' '));
+  await p.context().close();
+});
+
+await check('казахский язык: страница «Мои брони» переводится', async () => {
+  const p = await page(); await open(p, 'my.html?lang=kz');
+  assert((await p.textContent('body')).includes('Менің брондарым'), 'нет перевода');
+  await open(p, 'index.html?lang=ru');
+  await p.context().close();
+});
+
+await check('ни одного запроса к чужим серверам (кроме базы и карт)', async () => {
+  const p = await page(); await open(p, 'index.html'); await open(p, 'venue.html?id=circus');
+  const strange = p.external.filter((u) => !/supabase\.co|2gis|yandex|google\.com\/maps|api\.qrserver/.test(u));
+  assert(!strange.length, strange[0]);
+  await p.context().close();
+});
+
+await browser.close();
+server.close();
+console.log(failed ? '\nПРОВАЛЕНО: ' + failed : '\nВсе проверки пройдены');
+process.exit(failed ? 1 : 0);

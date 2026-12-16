@@ -4,9 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Карта зала</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Jost:wght@300;400;500&display=swap">
+  <link rel="preload" href="fonts/jost-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="fonts/fonts.css">
   <link rel="stylesheet" href="vendor/pannellum/pannellum.css">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -132,6 +131,7 @@
       <!-- Круглые «печати» с главными цифрами заведения -->
       <div id="detailsStats"></div>
       <div class="details-grid" id="detailsGrid"></div>
+      <div class="delivery-box" id="deliveryBox" hidden></div>
       <div class="map-frame" id="mapFrame"></div>
     </div>
   </div>
@@ -348,6 +348,23 @@
       { label: 'Средний чек',  value: venue.avgCheck },
       { label: 'Мест в зале',  value: hasHall(venue) ? seatsTotal + ' за ' + venue.hall.tables.length + ' столами' : 'Только навынос' }
     ];
+
+
+    /* Доставка через приложения: просто ссылки на заведение в Wolt, Glovo,
+       Яндекс Еде. Заказ и оплата идут там, интеграции с нашей стороны нет. */
+    (function () {
+      var d = (venue.contacts && venue.contacts.delivery) || {};
+      var apps = [['wolt', 'Wolt'], ['glovo', 'Glovo'], ['yandex', 'Яндекс Еда']]
+        .filter(function (a) { return /^https:\/\//.test(d[a[0]] || ''); });
+      if (!apps.length) return;
+      var box = document.getElementById('deliveryBox');
+      box.hidden = false;
+      box.innerHTML = '<div class="detail-label">Заказать доставку</div>' +
+        '<div class="delivery-links">' + apps.map(function (a) {
+          return '<a class="btn btn-ghost" href="' + esc(d[a[0]]) + '" target="_blank" rel="noopener">' + a[1] + '</a>';
+        }).join('') + '</div>' +
+        '<div class="delivery-note">Откроется приложение сервиса: заказ, оплата и курьер — там.</div>';
+    })();
 
     /* Главные цифры — круглыми «печатями» поверх фото, как у Délice.
        Всё считается из данных зала и меню, вручную ничего не пишем. */
