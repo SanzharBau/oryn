@@ -51,6 +51,108 @@ var Preorders = (function () {
   function storeKey(venueId) { return 'oryn-preorders-' + venueId; }
   function settingsKey(venueId) { return 'oryn-preorder-settings-' + venueId; }
 
+  /* ---------- РАБОЧИЙ РЕЖИМ: общая база (Supabase) ----------------------------
+     Если в config.js заполнены адрес и ключ, localStorage остаётся быстрым
+     кэшем, а заказы синхронизируются с базой: изменения уходят туда сразу,
+     раз в 4 секунды подтягиваются свежие. Остальной код не меняется.
+       • сотрудник (вошёл на экране кафе) видит и ведёт все заказы заведения;
+       • гость создаёт заказ, может опоздать, отметить «на месте», отменить
+         до старта готовки; оплату и статусы кухни сервер у гостя не принимает. */
+  var LIVE = !!(typeof OrynStore !== 'undefined' && OrynStore.live);
+  var pushed = {};        // id -> JSON, который уже совпадает с сервером
+  var inflight = {};      // id -> true, пока идёт отправка
+  var listeners = [];
+  var online = true;
+  function isStaff() { return LIVE && OrynStore.signedIn() && !!localStorage.getItem('oryn.auth.v1'); }
+
+  function pushOrder(venueId, o) {
+    if (o.demo || o.rejected) return;        // демо-заказы и отклонённые сервером в базу не уходят
+    var json = JSON.stringify(o);
+    if (pushed[o.id] === json || inflight[o.id]) return;
+    inflight[o.id] = true;
+    var body = Object.assign({}, o, { venueId: venueId });
+    var call = isStaff() ? OrynStore.rpcUser('preorder_staff_put', { p: body })
+                         : OrynStore.rpcAnon('preorder_guest_put', { p: body });
+    call.then(function (srv) {
+      online = true;
+      if (srv && srv.id) { pushed[o.id] = JSON.stringify(srv); mergeOne(venueId, srv); }
+    }).catch(function (e) {
+      /* Сервер отказал по правилам (бот, заведение не подключено, блюда нет в меню):
+         повторять бесполезно. Помечаем заказ, чтобы экран гостя показал причину. */
+      var m = /oryn_(\w+)|too many|bad items/.exec(String(e && e.message || ''));
+      if (m && !isStaff()) {
+        var all = read(storeKey(venueId), []);
+        all.forEach(function (x) { if (x.id === o.id) { x.rejected = m[1] || 'limit_phone'; delete x.humanToken; } });
+        write(storeKey(venueId), all);
+        pushed[o.id] = JSON.stringify(o);   // больше не отправляем
+        listeners.forEach(function (fn) { fn(); });
+      } else online = false;
+    }).then(function () {
+      delete inflight[o.id];
+      // если пока отправляли, заказ снова менялся, отправим ещё раз при следующем сохранении
+    });
+  }
+  function pushChanged(venueId, orders) { orders.forEach(function (o) { pushOrder(venueId, o); }); }
+
+  function mergeOne(venueId, srv) {
+    var all = read(storeKey(venueId), []), found = false, changed = false;
+    all = all.map(function (o) {
+      if (o.id !== srv.id) return o;
+      found = true;
+      if (JSON.stringify(o) !== JSON.stringify(srv)) changed = true;
+      return srv;
+    });
+    if (!found) { all.push(srv); changed = true; }
+    write(storeKey(venueId), all);
+    if (changed) listeners.forEach(function (fn) { fn(); });
+  }
+
+  /* Подтянуть свежее с сервера. Сотрудник: все заказы заведения (это же и есть
+     «кафе увидело заказ»). Гость: только свои. */
+  function sync(venueId) {
+    if (!LIVE) return Promise.resolve();
+    var jobs = [];
+    if (isStaff()) {
+      pushChanged(venueId, read(storeKey(venueId), []).filter(function (o) { return pushed[o.id] !== undefined; })); // повтор неотправленного
+      jobs.push(OrynStore.rpcUser('preorder_staff_list', { p_venue: venueId }).then(function (rows) {
+        online = true;
+        (rows || []).forEach(function (srv) {
+          var local = read(storeKey(venueId), []).filter(function (o) { return o.id === srv.id; })[0];
+          // свои неотправленные правки главнее, пока не уйдут
+          if (local && !inflight[srv.id] && pushed[srv.id] !== JSON.stringify(local) && pushed[srv.id] !== undefined) return;
+          pushed[srv.id] = JSON.stringify(srv);
+          mergeOne(venueId, srv);
+        });
+      }));
+      jobs.push(OrynStore.rpcAnon('preorder_settings_get', { p_venue: venueId }).then(function (st) {
+        if (st && JSON.stringify(st) !== JSON.stringify(read(settingsKey(venueId), {})) && Object.keys(st).length) {
+          write(settingsKey(venueId), st); listeners.forEach(function (fn) { fn(); });
+        }
+      }));
+    } else {
+      pushChanged(venueId, read(storeKey(venueId), []));
+      read(storeKey(venueId), []).forEach(function (o) {
+        if (inflight[o.id] || o.status === 'picked' || o.status === 'cancelled') return;
+        jobs.push(OrynStore.rpcAnon('preorder_guest_get', { p_venue: venueId, p_id: o.id }).then(function (srv) {
+          online = true;
+          if (srv && srv.id) { pushed[srv.id] = JSON.stringify(srv); mergeOne(venueId, srv); }
+        }));
+      });
+      jobs.push(OrynStore.rpcAnon('preorder_settings_get', { p_venue: venueId }).then(function (st) {
+        if (st && Object.keys(st).length && JSON.stringify(st) !== JSON.stringify(read(settingsKey(venueId), {}))) {
+          write(settingsKey(venueId), st); listeners.forEach(function (fn) { fn(); });
+        }
+      }));
+    }
+    return Promise.all(jobs.map(function (j) { return j.catch(function () { online = false; }); }));
+  }
+  var syncTimer = null;
+  function startSync(venueId) {
+    if (!LIVE || syncTimer) return;
+    sync(venueId);
+    syncTimer = setInterval(function () { sync(venueId); }, 4000);
+  }
+
   function read(k, fallback) {
     try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
   }
@@ -61,9 +163,12 @@ var Preorders = (function () {
   /* Заказы старше суток не храним */
   function list(venueId) {
     var day = Date.now() - 24 * 3600000;
-    return read(storeKey(venueId), []).filter(function (o) { return o.createdAt > day; });
+    return read(storeKey(venueId), []).filter(function (o) { return o.createdAt > day && !(LIVE && o.demo); });
   }
-  function saveAll(venueId, orders) { write(storeKey(venueId), orders); }
+  function saveAll(venueId, orders) {
+    write(storeKey(venueId), orders);
+    if (LIVE) pushChanged(venueId, orders);
+  }
 
   function get(venueId, id) { return list(venueId).filter(function (o) { return o.id === id; })[0] || null; }
 
@@ -130,6 +235,7 @@ var Preorders = (function () {
   function setSettings(venueId, patch) {
     var s = Object.assign(settings(venueId), patch);
     write(settingsKey(venueId), s);
+    if (LIVE && isStaff()) OrynStore.rpcUser('preorder_settings_put', { p_venue: venueId, p: s }).catch(function () { online = false; });
     return s;
   }
 
@@ -154,6 +260,7 @@ var Preorders = (function () {
 
   /* Подписка на изменения из другой вкладки (экран кафе ↔ телефон гостя) */
   function onChange(venueId, fn) {
+    listeners.push(fn);
     window.addEventListener('storage', function (e) {
       if (e.key === storeKey(venueId) || e.key === settingsKey(venueId)) fn();
     });
@@ -193,12 +300,22 @@ var Preorders = (function () {
     }
   }
 
+  /* Номер заказа для ссылок и базы: длинный случайный, угадать нельзя
+     (по нему гость читает свой заказ без входа). */
+  function newId(prefix) {
+    var b = new Uint8Array(16);
+    (window.crypto || window.msCrypto).getRandomValues(b);
+    return (prefix || 'o') + Array.prototype.map.call(b, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+  }
+
   return {
+    newId: newId,
     PACK_MIN: PACK_MIN, STATUS: STATUS, TITLES: TITLES,
     list: list, get: get, upsert: upsert, update: update, saveAll: saveAll,
     markPaid: markPaid, cancel: cancel, canCancel: canCancel,
     settings: settings, setSettings: setSettings,
     startAt: startAt, effectiveStatus: effectiveStatus,
+    live: LIVE, isStaff: isStaff, sync: sync, startSync: startSync, isOnline: function () { return online; },
     onChange: onChange, clock: clock, beep: beep, notify: notify, askNotify: askNotify
   };
 })();

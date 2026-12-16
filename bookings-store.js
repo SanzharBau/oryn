@@ -31,7 +31,39 @@
 var OrynStore = (function () {
 
   var cfg = (typeof ORYN_BACKEND !== 'undefined' && ORYN_BACKEND) || {};
-  var LIVE = !!(cfg.supabaseUrl && cfg.anonKey);
+  /* Демо-режим при заполненном config.js. Без него после подключения базы
+     экраны хостес/кафе/гостей сразу просят вход, и показать продукт на
+     встрече нечем. Демо включается, если:
+       • в адресе ?demo=1 (запоминается до закрытия вкладки, ?demo=0 — выйти);
+       • открыто заведение из cfg.demoVenues (по умолчанию список пуст, чтобы
+         circus/doner можно было проверять с настоящей базой по docs/backend-setup.md).
+     В демо всё хранится в localStorage этого браузера, в базу ничего не уходит. */
+  var DEMO_VENUES = cfg.demoVenues || [];
+  var FORCE_DEMO = (function () {
+    try {
+      var q = new URLSearchParams(location.search);
+      if (q.get('demo') === '0') sessionStorage.removeItem('oryn.demo');
+      if (q.get('demo') === '1') sessionStorage.setItem('oryn.demo', '1');
+      if (sessionStorage.getItem('oryn.demo') === '1') return true;
+      return !!(q.get('id') && DEMO_VENUES.indexOf(q.get('id')) >= 0);
+    } catch (e) { return false; }
+  })();
+  var LIVE = !!(cfg.supabaseUrl && cfg.anonKey) && !FORCE_DEMO;
+
+  /* На экранах входа — ссылка «Показать демо без входа». */
+  if (cfg.supabaseUrl && cfg.anonKey && !FORCE_DEMO && typeof document !== 'undefined') {
+    document.addEventListener('DOMContentLoaded', function () {
+      var btns = document.querySelectorAll('[id$="LoginBtn"]');
+      Array.prototype.forEach.call(btns, function (b) {
+        var a = document.createElement('a');
+        var q = new URLSearchParams(location.search); q.set('demo', '1');
+        a.href = location.pathname + '?' + q.toString();
+        a.textContent = 'Показать демо без входа';
+        a.style.cssText = 'display:block;margin-top:10px;font-size:14px;text-align:center';
+        b.insertAdjacentElement('afterend', a);
+      });
+    });
+  }
   var BASE = LIVE ? cfg.supabaseUrl.replace(/\/+$/, '') : '';
 
   var DEMO_KEY = 'oryn.bookings.v1';
@@ -161,9 +193,12 @@ var OrynStore = (function () {
     var a = useUser ? auth() : null;
     var h = {
       'apikey': cfg.anonKey,
-      'Authorization': 'Bearer ' + (a && a.access_token ? a.access_token : cfg.anonKey),
       'Content-Type': 'application/json'
     };
+    // Новые ключи sb_publishable_… не JWT: их нельзя класть в Authorization.
+    // Старый anon-ключ (eyJ…) кладём как раньше.
+    if (a && a.access_token) h['Authorization'] = 'Bearer ' + a.access_token;
+    else if (cfg.anonKey.indexOf('sb_') !== 0) h['Authorization'] = 'Bearer ' + cfg.anonKey;
     Object.keys(extra || {}).forEach(function (k) { h[k] = extra[k]; });
     return h;
   }
@@ -209,6 +244,63 @@ var OrynStore = (function () {
   }
 
 
+
+  /* ------------------------------------------------------------------------
+     ПРОВЕРКА «НЕ РОБОТ» (Cloudflare Turnstile)
+     Включается, когда в config.js заполнен turnstileSiteKey, а в базе —
+     секретный ключ (supabase/hardening.sql). Обычный гость ничего не видит:
+     окошко появляется, только если Cloudflare засомневался.
+     ------------------------------------------------------------------------ */
+  var HUMAN_KEY = cfg.turnstileSiteKey || '';
+  var human = { ready: null, widget: null, token: null, waiters: [] };
+  function humanFlush(t) {
+    var w = human.waiters; human.waiters = [];
+    w.forEach(function (fn) { fn(t); });
+  }
+  function humanLoad() {
+    if (human.ready) return human.ready;
+    human.ready = new Promise(function (resolve, reject) {
+      window.__orynHumanLoaded = resolve;
+      var s = document.createElement('script');
+      s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=__orynHumanLoaded&render=explicit';
+      s.async = true;
+      s.onerror = function () { human.ready = null; reject(new Error('oryn_not_human')); };
+      document.head.appendChild(s);
+    }).then(function () {
+      var box = document.createElement('div');
+      box.className = 'oryn-human';
+      box.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9999';
+      document.body.appendChild(box);
+      human.widget = window.turnstile.render(box, {
+        sitekey: HUMAN_KEY, appearance: 'interaction-only', 'refresh-expired': 'auto',
+        callback: function (t) { human.token = t; if (human.waiters.length) humanFlush(t); },
+        'error-callback': function () { humanFlush(null); }
+      });
+    });
+    return human.ready;
+  }
+  /* Одноразовый токен для одной заявки. Без ключа — null (проверка выключена). */
+  function humanToken() {
+    if (!HUMAN_KEY || !LIVE) return Promise.resolve(null);
+    return humanLoad().then(function () {
+      return new Promise(function (resolve) {
+        function take(t) {
+          human.token = null;
+          try { window.turnstile.reset(human.widget); } catch (e) {}   // следующий токен — для следующей заявки
+          resolve(t);
+        }
+        if (human.token) return take(human.token);
+        human.waiters.push(take);
+        setTimeout(function () { resolve(null); }, 60000);
+      });
+    }).catch(function () { return null; });
+  }
+  /* Гость открыл страницу — готовим токен заранее, чтобы кнопка не ждала */
+  if (HUMAN_KEY && LIVE && typeof document !== 'undefined') {
+    var startHuman = function () { if (!auth()) humanLoad().catch(function () {}); };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startHuman); else startHuman();
+  }
+
   /* ------------------------------------------------------------------------
      ОБЩИЙ ИНТЕРФЕЙС
      ------------------------------------------------------------------------ */
@@ -237,9 +329,13 @@ var OrynStore = (function () {
     var useUser = !!auth();   // хостес добавляет бронь по телефону — от своего имени
     var send = useUser
       ? userFetch('/rest/v1/bookings', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: toRow(booking) })
-      : fetch(BASE + '/rest/v1/bookings', {
-          method: 'POST', headers: headers(false, { Prefer: 'return=minimal' }),
-          body: JSON.stringify(toRow(booking))
+      : humanToken().then(function (token) {
+          var row = toRow(booking);
+          if (token) row.human_token = token;   // база проверит его у Cloudflare и сотрёт
+          return fetch(BASE + '/rest/v1/bookings', {
+            method: 'POST', headers: headers(false, { Prefer: 'return=minimal' }),
+            body: JSON.stringify(row)
+          });
         }).then(function (res) {
           if (!res.ok) return res.text().then(function (t) { throw guardError(t, res.status); });
         });
@@ -247,9 +343,10 @@ var OrynStore = (function () {
   }
 
   /* База отказала в заявке — превращаем ответ в понятный код причины:
-     limit_phone, limit_venue, table_taken, no_consent (см. schema.sql, раздел 9) */
+     limit_phone, limit_venue, table_taken, no_consent (см. schema.sql, раздел 9),
+     venue_closed, not_human (см. hardening.sql) */
   function guardError(text, status) {
-    var m = /oryn_(limit_phone|limit_venue|table_taken|no_consent)/.exec(String(text || ''));
+    var m = /oryn_(limit_phone|limit_venue|table_taken|no_consent|venue_closed|not_human)/.exec(String(text || ''));
     var err = new Error(text || ('Ошибка ' + status));
     if (m) err.code = m[1];
     return err;
@@ -787,9 +884,19 @@ var OrynStore = (function () {
   }
 
   return {
+    rpcUser: function (n, a) { return userRpc(n, a); },
+    rpcAnon: function (n, a) {
+      return fetch(BASE + '/rest/v1/rpc/' + n, { method: 'POST', headers: headers(false), body: JSON.stringify(a || {}) })
+        .then(function (r) {
+          // текст ответа нужен: в нём код отказа сервера (oryn_not_human, oryn_venue_closed…)
+          if (!r.ok) return r.text().then(function (t) { throw new Error('rpc ' + n + ' ' + r.status + ' ' + (t || '')); });
+          return r.json();
+        });
+    },
     myRole: myRole, logAction: logAction, auditList: auditList, eraseGuest: eraseGuest, listRange: listRange,
     cleanChannel: cleanChannel, idleHours: IDLE_HOURS,
     live: LIVE, ACTIVE: ACTIVE,
+    humanToken: humanToken,
     create: create, busy: busy, list: list, update: update,
     signIn: signIn, signOut: signOut, signedIn: signedIn, userEmail: userEmail,
     onChange: onChange, seedDemo: seedDemo,

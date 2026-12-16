@@ -60,6 +60,7 @@
       </div>
     </div>
     <button type="button" class="pre-toggle" id="ctlSound"></button>
+    <button type="button" class="btn pre-test" id="ctlPhone">+ Заказ по звонку</button>
     <button type="button" class="btn btn-ghost pre-test" id="ctlTest">+ Тестовый заказ</button>
   </div>
 
@@ -98,10 +99,44 @@
     <div class="kds-kpis pre-kpis" id="kpis"></div>
   </section>
 
+  <div id="preLogin" hidden style="position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;padding:16px">
+    <div style="background:var(--card,#1c1c1c);color:inherit;border-radius:16px;padding:24px;max-width:340px;width:100%">
+      <b style="font-size:18px">Вход для сотрудников</b>
+      <p style="opacity:.7;font-size:14px;margin:8px 0 14px">Экран заказов видит только персонал заведения.</p>
+      <input id="preEmail" type="email" autocomplete="username" placeholder="Почта" style="width:100%;padding:12px;margin-bottom:8px;border-radius:10px;border:1px solid #555;background:transparent;color:inherit">
+      <input id="prePass" type="password" autocomplete="current-password" placeholder="Пароль" style="width:100%;padding:12px;margin-bottom:8px;border-radius:10px;border:1px solid #555;background:transparent;color:inherit">
+      <div id="preLoginErr" style="color:#ff7a7a;min-height:20px;font-size:14px"></div>
+      <button type="button" class="btn" id="preLoginBtn" style="width:100%">Войти</button>
+    </div>
+  </div>
+  <div id="preOffline" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:40;background:#b3261e;color:#fff;text-align:center;padding:8px;font-size:14px">Нет связи с сервером. Новые заказы могут не отображаться, проверьте интернет.</div>
+
+  <div id="phoneOrder" style="display:none;position:fixed;inset:0;z-index:45;background:rgba(0,0,0,.6);align-items:center;justify-content:center;padding:12px">
+    <div style="background:#fff;color:#111;border-radius:16px;padding:20px;max-width:520px;width:100%;max-height:92vh;overflow:auto">
+      <b style="font-size:18px">Заказ по звонку или у кассы</b>
+      <p style="margin:6px 0 12px;font-size:14px;opacity:.7">Попадёт в очередь кухни как обычный предзаказ. Оплата при получении.</p>
+      <div id="poItems"></div>
+      <div style="display:flex;gap:8px;margin:12px 0 8px">
+        <input id="poName" placeholder="Имя (можно пропустить)" style="flex:1;padding:10px;border:1px solid #bbb;border-radius:10px">
+        <input id="poPhone" placeholder="Телефон" inputmode="tel" style="flex:1;padding:10px;border:1px solid #bbb;border-radius:10px">
+      </div>
+      <input id="poNote" placeholder="Пожелания (без лука, острее…)" style="width:100%;padding:10px;border:1px solid #bbb;border-radius:10px;margin-bottom:8px">
+      <label style="font-size:14px">Гость придёт через
+        <select id="poEta" style="padding:8px;border-radius:8px;margin-left:6px"><option value="10">10 мин</option><option value="15" selected>15 мин</option><option value="20">20 мин</option><option value="30">30 мин</option><option value="45">45 мин</option><option value="60">1 час</option></select>
+      </label>
+      <div id="poErr" style="color:#b3261e;min-height:20px;font-size:14px;margin-top:6px"></div>
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button type="button" class="btn" id="poSave" style="flex:1">Принять заказ · 0 ₸</button>
+        <button type="button" class="btn btn-ghost" id="poCancel">Закрыть</button>
+      </div>
+    </div>
+  </div>
   <div class="pre-toast" id="toast" role="status"></div>
 
   <script src="venues.js"></script>
   <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="bookings-store.js"></script>
   <script src="preorders.js"></script>
   <script>
     var venue = getVenue();
@@ -136,7 +171,7 @@
       var now = Date.now();
       var items = o.items.map(function (x) { var d = dish(x[0]); return { name: d.name, price: d.price, qty: x[1] }; });
       var order = {
-        id: 'd' + (nextNum) + now.toString(36), number: String(nextNum++),
+        id: Preorders.newId('d'), number: String(nextNum++),
         name: o.name, phone: '+7 700 555 0' + (nextNum % 10) + ' ' + (10 + nextNum * 7 % 89),
         items: items, total: items.reduce(function (s, i) { return s + i.qty * priceNum(i.price); }, 0),
         note: o.note || '', payment: o.pay || 'kaspi', paid: true,
@@ -195,7 +230,7 @@
       render();
     }
 
-    if (!Preorders.list(V).some(function (o) { return o.demo; })) seed();
+    if (!Preorders.live && !Preorders.list(V).some(function (o) { return o.demo; })) seed();
 
 
     /* ------------------------------------------------------------------------
@@ -231,6 +266,7 @@
       b.addEventListener('click', function () { Preorders.setSettings(V, { holdMin: Number(b.getAttribute('data-hold')) }); renderControls(); render(); });
     });
     document.getElementById('ctlTest').addEventListener('click', testOrder);
+    if (Preorders.live) document.getElementById('ctlTest').style.display = 'none';
 
 
     /* ------------------------------------------------------------------------
@@ -253,7 +289,8 @@
     function itemsHtml(o) {
       return '<ul class="pre-items">' + o.items.map(function (i) {
         return '<li><b>' + i.qty + '×</b> ' + esc(i.name) + '</li>';
-      }).join('') + '</ul>' + (o.note ? '<div class="pre-note">' + esc(o.note) + '</div>' : '');
+      }).join('') + '</ul>' + (o.note ? '<div class="pre-note">' + esc(o.note) + '</div>' : '') +
+        (o.status === 'awaiting' || o.status === 'cancelled' ? '' : '<button type="button" class="pre-cancel" data-print="' + o.id + '">Печать талона</button>');
     }
 
     function head(o) {
@@ -406,6 +443,11 @@
       document.getElementById('timeline').style.height = (34 + Math.max(1, rows.length) * 22) + 'px';
     }
 
+    var monthStat = null;
+    function loadMonth() {
+      if (!Preorders.live || !Preorders.isStaff()) return;
+      OrynStore.rpcUser('preorder_staff_month', { p_venue: V }).then(function (m) { monthStat = m; renderStats(Preorders.list(V)); }).catch(function () {});
+    }
     function renderStats(all) {
       var done = all.filter(function (o) { return o.status === 'picked' || o.status === 'ready'; });
       var onTime = done.filter(function (o) { return (o.doneAt || 0) <= o.readyAt + 30000; }).length;
@@ -419,6 +461,13 @@
         ['Готово к приходу', done.length ? Math.round(onTime / done.length * 100) + '%' : '—'],
         ['Ожидание на выдаче', waits.length ? (Math.round(waits[Math.floor(waits.length / 2)] * 10) / 10).toString().replace('.', ',') + ' мин' : '—']
       ];
+      var comm = Number(cfg.deliveryCommission) || 0.25;   // типичная комиссия Яндекс Еды / Wolt
+      kpis.push(['Не ушло агрегаторам (~' + Math.round(comm * 100) + '%)', money(Math.round(revenue * comm))]);
+      if (monthStat) {
+        kpis.push(['За 30 дней: заказов', String(monthStat.orders)]);
+        kpis.push(['За 30 дней: через Orын', money(Math.round(monthStat.paid_sum))]);
+        kpis.push(['Вернулись гости', String(monthStat.repeat_phones)]);
+      }
       document.getElementById('kpis').innerHTML = kpis.map(function (k) {
         return '<div class="kds-kpi"><span>' + k[0] + '</span><b>' + k[1] + '</b></div>';
       }).join('');
@@ -552,12 +601,118 @@
       toastTimer = setTimeout(function () { el.classList.remove('show'); }, 5000);
     }
 
-    diff();
-    Preorders.list(V).forEach(function (o) { if (Date.now() >= Preorders.startAt(o)) alerted[o.id] = true; });
-    renderControls();
-    render();
-    booted = true;
-    setInterval(tick, 1000);
+
+    /* ------------------------------------------------------------------------
+       ТАЛОН ДЛЯ КУХНИ и ЗАКАЗ ПО ЗВОНКУ
+       Талон: кухне без экрана или без интернета. Заказ по звонку: гость
+       позвонил или стоит у кассы, кассир вводит заказ за полминуты, и он
+       встаёт в ту же очередь, что и заказы с сайта.
+       ------------------------------------------------------------------------ */
+    function printTicket(o) {
+      var w = window.open('', '_blank', 'width=360,height=520');
+      if (!w) { toast('Разрешите всплывающее окно, чтобы напечатать талон'); return; }
+      var rows = o.items.map(function (i) { return '<tr><td><b>' + i.qty + '×</b></td><td>' + esc(i.name) + '</td></tr>'; }).join('');
+      w.document.write('<!doctype html><meta charset="utf-8"><title>Талон №' + esc(o.number) + '</title>' +
+        '<style>body{font:16px/1.4 monospace;margin:12px;width:300px}h1{font-size:34px;margin:0}td{padding:2px 6px 2px 0;vertical-align:top;font-size:18px}hr{border:0;border-top:1px dashed #000}</style>' +
+        '<h1>№' + esc(o.number) + '</h1>' + esc(venue.name) + '<hr><table>' + rows + '</table><hr>' +
+        (o.note ? '<b>' + esc(o.note) + '</b><hr>' : '') +
+        'Гость: ' + esc(o.name || '—') + '<br>К ' + clock(o.readyAt) + '<br>Старт готовки: ' + clock(Preorders.startAt(o)) + '<br>' +
+        (o.paid ? 'ОПЛАЧЕНО' : 'ОПЛАТА ПРИ ПОЛУЧЕНИИ ' + money(o.total)) +
+        '<script>window.onload=function(){window.print();}<\/script>');
+      w.document.close();
+    }
+    document.addEventListener('click', function (e) {
+      var t = e.target.closest && e.target.closest('[data-print]');
+      if (!t) return;
+      var o = Preorders.get(V, t.getAttribute('data-print'));
+      if (o) printTicket(o);
+    });
+
+    var poQty = {};
+    function poRender() {
+      var total = 0;
+      var html = '';
+      venue.menu.forEach(function (sec) {
+        sec.items.forEach(function (d) {
+          if (d.stop) return;
+          var q = poQty[d.name] || 0; total += q * priceNum(d.price);
+          html += '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #eee"><span style="flex:1">' + esc(d.name) +
+            ' <small style="opacity:.6">' + esc(d.price) + '</small></span>' +
+            '<button type="button" class="btn btn-ghost" data-po="-" data-n="' + esc(d.name) + '" style="padding:4px 12px">−</button>' +
+            '<b style="min-width:20px;text-align:center">' + q + '</b>' +
+            '<button type="button" class="btn btn-ghost" data-po="+" data-n="' + esc(d.name) + '" style="padding:4px 12px">+</button></div>';
+        });
+      });
+      document.getElementById('poItems').innerHTML = html;
+      document.getElementById('poSave').textContent = 'Принять заказ · ' + money(total);
+      return total;
+    }
+    document.getElementById('ctlPhone').addEventListener('click', function () {
+      poQty = {}; document.getElementById('poErr').textContent = '';
+      ['poName', 'poPhone', 'poNote'].forEach(function (id) { document.getElementById(id).value = ''; });
+      poRender();
+      document.getElementById('phoneOrder').style.display = 'flex';
+    });
+    document.getElementById('poCancel').addEventListener('click', function () { document.getElementById('phoneOrder').style.display = 'none'; });
+    document.getElementById('poItems').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-po]'); if (!b) return;
+      var n = b.getAttribute('data-n');
+      poQty[n] = Math.max(0, (poQty[n] || 0) + (b.getAttribute('data-po') === '+' ? 1 : -1));
+      poRender();
+    });
+    document.getElementById('poSave').addEventListener('click', function () {
+      var items = [];
+      venue.menu.forEach(function (sec) { sec.items.forEach(function (d) { if (poQty[d.name]) items.push({ name: d.name, price: d.price, qty: poQty[d.name] }); }); });
+      if (!items.length) { document.getElementById('poErr').textContent = 'Выберите хотя бы одно блюдо'; return; }
+      var now = Date.now(), mins = Number(document.getElementById('poEta').value);
+      var prep = cfg.prepMin || 10;
+      var order = {
+        id: Preorders.newId('p'), number: String(100 + Math.floor(Math.random() * 900)),
+        name: document.getElementById('poName').value.trim() || 'По звонку', phone: document.getElementById('poPhone').value.trim(),
+        note: document.getElementById('poNote').value.trim(), items: items,
+        total: items.reduce(function (s, i) { return s + i.qty * priceNum(i.price); }, 0),
+        payment: 'pickup', paid: false, source: 'phone', status: 'scheduled', wish: 'eta', kitchenLive: true,
+        createdAt: now, readyAt: now + Math.max(mins, prep + Preorders.PACK_MIN) * 60000, prep: prep,
+        log: [{ status: 'scheduled', at: now }]
+      };
+      Preorders.upsert(V, order);
+      document.getElementById('phoneOrder').style.display = 'none';
+      toast('Заказ №' + order.number + ' принят, гость будет к ' + clock(order.readyAt));
+      render();
+    });
+
+    function boot() {
+      diff();
+      Preorders.list(V).forEach(function (o) { if (Date.now() >= Preorders.startAt(o)) alerted[o.id] = true; });
+      renderControls();
+      render();
+      booted = true;
+      setInterval(tick, 1000);
+      if (Preorders.live) {
+        Preorders.startSync(V);
+        loadMonth(); setInterval(loadMonth, 120000);
+        /* Заказ пришёл с сервера после загрузки: сигнал и запись в «известные» */
+        setInterval(function () {
+          document.getElementById('preOffline').style.display = Preorders.isOnline() ? 'none' : 'block';
+        }, 3000);
+      }
+    }
+
+    if (Preorders.live && !OrynStore.signedIn()) {
+      var box = document.getElementById('preLogin');
+      box.hidden = false; box.style.display = 'flex';
+      var fails = 0, lockedUntil = 0;
+      document.getElementById('preLoginBtn').addEventListener('click', function () {
+        var err = document.getElementById('preLoginErr');
+        err.textContent = '';
+        if (Date.now() < lockedUntil) { err.textContent = 'Слишком много попыток. Подождите минуту.'; return; }
+        OrynStore.signIn(document.getElementById('preEmail').value.trim(), document.getElementById('prePass').value)
+          .then(function () { box.style.display = 'none'; document.getElementById('prePass').value = ''; boot(); })
+          .catch(function (e) { fails++; if (fails >= 5) { fails = 0; lockedUntil = Date.now() + 60000; } err.textContent = e.message; });
+      });
+    } else {
+      boot();
+    }
   </script>
 </body>
 </html>

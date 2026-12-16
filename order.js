@@ -121,7 +121,7 @@ var Order = (function () {
   function settle(o) {
     if (!o || o.status !== 'awaiting') return o;
     var now = Date.now();
-    if (!o.kitchenLive && now - o.createdAt > 8000) return Preorders.markPaid(venue.id, o.id);
+    if (!Preorders.live && !o.kitchenLive && now - o.createdAt > 8000) return Preorders.markPaid(venue.id, o.id);
     if (o.payDue && now > o.payDue) return Preorders.cancel(venue.id, o.id, 'timeout');
     return o;
   }
@@ -194,7 +194,7 @@ var Order = (function () {
 
   function renderCheckout(error) {
     var s = shop();
-    var pays = cfg.payments || ['kaspi', 'card'];
+    var pays = (cfg.payments || ['kaspi', 'card']).filter(function (p) { return !(Preorders.live && p === 'card'); }); // карта-демо в рабочем режиме не нужна
     if (!payment || pays.indexOf(payment) === -1) payment = pays[0];
     var saved = load('guest', {});
     var isAt = typeof pickup === 'string' && pickup.indexOf('at:') === 0;
@@ -268,7 +268,7 @@ var Order = (function () {
         (payment === 'pickup' ? 'Отправить заказ · ' : payment === 'kaspi' ? 'Заказать · счёт Kaspi на ' : 'Оплатить ') + money(total()) + '</button>' +
       '<div class="ord-demo">' + (payment === 'kaspi'
         ? 'Оплата идёт напрямую кафе через Kaspi. Кухня начнёт только после оплаты.'
-        : 'Демо: деньги не списываются.') + '</div>';
+        : (Preorders.live ? 'Заказ уйдёт на кухню. Оплата на кассе при получении.' : 'Демо: деньги не списываются.')) + '</div>';
 
     body.querySelectorAll('[data-minus]').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -313,11 +313,13 @@ var Order = (function () {
     btn.disabled = true;
     btn.textContent = payment === 'card' ? 'Проводим оплату…' : 'Отправляем заказ…';
 
-    pay(function () {
+    /* Токен «не робот» берём до оплаты: без него сервер заказ не примет */
+    var human = (typeof OrynStore !== 'undefined' && OrynStore.humanToken) ? OrynStore.humanToken() : Promise.resolve(null);
+    human.then(function (token) { pay(function () {
       var now = Date.now();
       var mins = pickupMinutes(pickup);
       var order = {
-        id: 'o' + now.toString(36),
+        id: Preorders.newId('o'),
         number: String(Math.floor(100 + Math.random() * 900)),
         items: cart.slice(), total: total(), name: name, phone: phone, note: note,
         payment: payment, paid: payment === 'card',
@@ -325,6 +327,7 @@ var Order = (function () {
         wish: pickup === 'asap' ? 'asap' : 'eta',
         status: 'scheduled'
       };
+      if (token) order.humanToken = token;   // сервер проверит у Cloudflare и не сохранит
       /* Kaspi: заказ ждёт, пока кассир выставит счёт и подтвердит оплату */
       if (payment === 'kaspi') { order.status = 'awaiting'; order.payDue = now + (cfg.payMin || 5) * 60000; }
       order.log = [{ status: order.status, at: now }];
@@ -337,7 +340,7 @@ var Order = (function () {
       lastSeen[order.id] = order.status;
       /* В рабочей версии: POST /api/orders → экран кафе + SMS/WhatsApp гостю */
       renderStatus(order.id);
-    });
+    }); });
   }
 
   /* Kaspi: оплату подтверждает кафе (Preorders.markPaid), здесь только отправка.
@@ -370,7 +373,7 @@ var Order = (function () {
   var drawn = '', armed = 0;
   function stamp(o) {
     var now = Date.now();
-    return [Preorders.effectiveStatus(o, now), o.readyAt, o.arrived, o.invoiced, o.refund, Math.floor(now / 60000)].join('|');
+    return [Preorders.effectiveStatus(o, now), o.readyAt, o.arrived, o.invoiced, o.refund, o.rejected, Math.floor(now / 60000)].join('|');
   }
   function payLeft(o) {
     var left = Math.max(0, o.payDue - Date.now());
@@ -383,6 +386,7 @@ var Order = (function () {
     var now = Date.now();
     var st = Preorders.effectiveStatus(order, now);
     drawn = stamp(order);
+    if (order.rejected) { drawRejected(order); return; }
     if (st === 'awaiting' || st === 'cancelled') { drawPayment(order, st, now); return; }
     var start = Preorders.startAt(order);
     var left = Math.max(0, Math.ceil((order.readyAt - now) / 60000));
@@ -471,6 +475,24 @@ var Order = (function () {
   }
 
   /* Экран «ждём оплату» и экран отменённого заказа */
+  /* Сервер не принял заказ: объясняем почему и что делать */
+  function drawRejected(order) {
+    var tel = venue.contacts && venue.contacts.phone;
+    var why = {
+      not_human:    'Не удалось проверить, что вы не робот. Обновите страницу и оформите заказ ещё раз.',
+      venue_closed: 'Это заведение пока не принимает заказы через сайт.',
+      unknown_item: 'Меню обновилось, одного из блюд больше нет. Соберите заказ заново.',
+      menu_missing: 'Это заведение пока не принимает заказы через сайт.',
+      bad_qty:      'Слишком большое количество одного блюда. Уменьшите и попробуйте снова.',
+      limit_venue:  'Сейчас очень много заказов. Попробуйте через несколько минут.',
+      limit_phone:  'С этого номера уже несколько неоплаченных заказов. Подождите пару минут.'
+    }[order.rejected] || 'Заказ не отправлен. Попробуйте ещё раз.';
+    body.innerHTML = '<div class="ord-status">' +
+      '<div class="ord-num-label">Заказ не принят</div>' +
+      '<div class="ord-ready">' + esc(why) + (tel ? '<small>Можно заказать по телефону: ' + esc(tel) + '</small>' : '') + '</div>' +
+      '</div>';
+  }
+
   function drawPayment(order, st, now) {
     var html;
     if (st === 'awaiting') {
@@ -555,6 +577,7 @@ var Order = (function () {
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && overlay.classList.contains('open')) close(); });
 
     renderBar();
+    Preorders.startSync(venue.id);
     var o = activeOrder();
     if (o) lastSeen[o.id] = Preorders.effectiveStatus(o);
     Preorders.onChange(venue.id, watch);      // кафе нажало «Начали» / «Готово» в другой вкладке
