@@ -62,7 +62,17 @@
       <input type="search" id="venueSearch" placeholder="Название, кухня или город"
              autocomplete="off" aria-label="Поиск заведений">
     </div>
+    <!-- Быстрые фильтры: одно нажатие вместо поиска -->
+    <div class="venue-filters" id="venueFilters" role="group" aria-label="Фильтры">
+      <button type="button" class="vf on" data-f="all">Все</button>
+      <button type="button" class="vf" data-f="open">Открыто сейчас</button>
+      <button type="button" class="vf" data-f="tables">Есть свободные столы</button>
+      <button type="button" class="vf" data-f="takeaway">Навынос</button>
+    </div>
   </div>
+
+  <!-- Ближайшая бронь гостя с этого устройства (my.html) -->
+  <div class="next-booking" id="nextBooking" hidden></div>
 
   <!-- Сюда скрипт рисует плитку на каждое заведение из venues.js -->
   <div class="venues-grid" id="venuesGrid"></div>
@@ -303,6 +313,7 @@
         '<div class="venue-cover" style="background-image:url(\'' + esc(v.cover) + '\')"></div>' +
         '<div class="venue-body">' +
           '<div class="venue-place">' + esc(v.kitchen) + ' · ' + esc(v.location) + '</div>' +
+          (function () { var st = openState(v); return st ? '<div class="open-badge' + (st.open ? ' is-open' : '') + '">' + esc(st.label) + '</div>' : ''; })() +
           '<h3>' + esc(v.name) + '</h3>' +
           '<div class="venue-about">' + esc(v.about.short) + '</div>' +
           '<div class="venue-rows">' +
@@ -333,12 +344,47 @@
         .join(' ').toLowerCase();
     }
 
+    /* Быстрые фильтры над списком */
+    var venueFilter = 'all';
+    function passesFilter(v) {
+      if (venueFilter === 'open')     { var st = openState(v); return !!(st && st.open); }
+      if (venueFilter === 'tables')   return hallTables(v).some(function (t) { return t.status === 'free'; });
+      if (venueFilter === 'takeaway') return !hasHall(v) || !!(v.order && v.order.takeaway);
+      return true;
+    }
+    document.addEventListener('click', function (e) {
+      var btn = e.target.closest && e.target.closest('.vf');
+      if (!btn) return;
+      venueFilter = btn.getAttribute('data-f');
+      document.querySelectorAll('#venueFilters .vf').forEach(function (b) {
+        b.classList.toggle('on', b.getAttribute('data-f') === venueFilter);
+      });
+      renderVenues(searchInput.value);
+    });
+
+    /* Ближайшая бронь с этого устройства — чтобы не искать ссылку в WhatsApp */
+    (function () {
+      var host = document.getElementById('nextBooking');
+      var now = todayISO();
+      var next = GuestDevice.bookings().filter(function (b) { return b.date >= now && venues[b.venueId]; })
+        .sort(function (a, b) { return (a.date + a.time) < (b.date + b.time) ? -1 : 1; })[0];
+      if (!next) return;
+      var v = venues[next.venueId];
+      host.innerHTML =
+        '<div><span class="eyebrow">' + (next.waitlist ? 'Вы в листе ожидания' : 'Ваша ближайшая бронь') + '</span>' +
+        '<b>' + esc(v.name) + '</b> · ' + esc(prettyDate(next.date)) + ', ' + esc(next.time) +
+        ' · ' + next.guests + ' ' + guestWord(next.guests) + '</div>' +
+        '<a class="btn" href="' + siteUrl('booking', { id: next.venueId, b: next.id }) + '">Открыть бронь</a>' +
+        '<a class="link-more" href="my.html">Все мои брони</a>';
+      host.hidden = false;
+    })();
+
     function renderVenues(query) {
       var q = String(query || '').trim().toLowerCase();
       grid.innerHTML = '';
 
       var found = Object.keys(venues).filter(function (id) {
-        return q === '' || searchIndex(venues[id]).indexOf(q) !== -1;
+        return (q === '' || searchIndex(venues[id]).indexOf(q) !== -1) && passesFilter(venues[id]);
       });
 
       /* Заведения с оплаченным первым местом — в начале списка,
@@ -348,8 +394,11 @@
       });
 
       if (found.length === 0) {
-        grid.innerHTML = '<div class="search-empty">Ничего не нашлось по запросу «' + esc(query) + '».<br>' +
-                         'Попробуйте другое название, кухню или город.</div>';
+        grid.innerHTML = q
+          ? '<div class="search-empty">Ничего не нашлось по запросу «' + esc(query) + '».<br>' +
+            'Попробуйте другое название, кухню или город.</div>'
+          : '<div class="search-empty">Под этот фильтр сейчас ничего не подходит.<br>' +
+            '<button type="button" class="vf" data-f="all">Показать все заведения</button></div>';
         return;
       }
 
@@ -357,7 +406,7 @@
 
       /* Плитку «скоро» показываем только в общем списке:
          в результатах поиска она была бы шумом. */
-      if (q === '') {
+      if (q === '' && venueFilter === 'all') {
         var soon = document.createElement('div');
         soon.className = 'venue-card soon-card reveal';
         soon.innerHTML =

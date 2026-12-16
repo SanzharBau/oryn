@@ -155,6 +155,7 @@ const platform = {
     company: [
       { text: 'Афиша',            href: 'events.html' },
       { text: 'Заведения',        href: 'index.html#venuesHead' },
+      { text: 'Мои брони',        href: 'my.html' },
       { text: 'Как это работает', href: 'index.html#how' },
       { text: 'Контакты',         href: 'index.html#contactHead' }
     ],
@@ -213,6 +214,7 @@ const platform = {
       columns: [
         { label: 'Гостям', items: [
           { text: 'Найти заведение', href: 'index.html#venuesHead' },
+          { text: 'Мои брони',       href: 'my.html' },
           { text: 'Афиша',           href: 'events.html' },
           { text: 'Акции',           href: 'index.html#promoFeed' },
           { text: 'Как это работает', href: 'index.html#how' }
