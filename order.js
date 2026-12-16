@@ -31,6 +31,7 @@ var Order = (function () {
   var listeners = [];
   var pickup = 'asap';      // 'asap', число минут или 'at:19:10'
   var payment = null;
+  var toCar = false;        // «Вынести к машине» — только если кафе это делает
 
   var PAYMENTS = {
     kaspi:  { title: 'Kaspi',            note: 'Счёт придёт в приложение Kaspi.kz на ваш номер' },
@@ -247,6 +248,10 @@ var Order = (function () {
     return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   }
 
+  /* «Вынос к машине»: кафе включает при подключении (order.carPickup) и может
+     выключить на смене кнопкой на экране кафе. Нет услуги — гость её не видит. */
+  function carOn() { return !!cfg.carPickup && shop().car !== false; }
+
   var view = '';           // что сейчас в окне: 'checkout' | 'status' | ''
   function renderCheckout(error) {
     view = 'checkout';
@@ -305,6 +310,19 @@ var Order = (function () {
       (slotBusy ? '<div class="ord-paused">На ' + clock(arrive) + ' все места заняты. Ближайшее свободное время — <b>' + clock(free) + '</b>.' +
         '<button type="button" class="ord-fix" data-useat="' + clock(free) + '">Выбрать ' + clock(free) + '</button></div>' : '') +
       (closed ? '<div class="ord-paused">К ' + clock(arrive) + ' кафе закрыто. Работаем ' + hoursText() + '. Выберите другое время.</div>' : '') +
+
+      (carOn() ? (function () {
+        var car = load('car', {});
+        return '<div class="ord-label">Как заберёте</div>' +
+          '<div class="ord-options ord-how">' +
+            '<button type="button" class="ord-opt' + (toCar ? '' : ' on') + '" data-car="0">Зайду сам<small>на выдаче</small></button>' +
+            '<button type="button" class="ord-opt' + (toCar ? ' on' : '') + '" data-car="1">Вынесите к машине<small>не выхожу из авто</small></button>' +
+          '</div>' +
+          (toCar ? '<div class="row2 ord-car">' +
+            '<div class="field"><label for="ordPlate">Номер машины</label><input id="ordPlate" type="text" maxlength="12" autocomplete="off" placeholder="123 ABC 01" value="' + esc(car.plate || '') + '"></div>' +
+            '<div class="field"><label for="ordCarNote">Цвет и марка</label><input id="ordCarNote" type="text" maxlength="40" placeholder="Белая Camry" value="' + esc(car.note || '') + '"></div>' +
+          '</div>' + (cfg.carHint ? '<div class="ord-hint">' + esc(cfg.carHint) + '</div>' : '') : '');
+      })() : '') +
 
       /* Главное объяснение: когда кухня начнёт и почему еда будет горячей */
       '<div class="ord-plan">' +
@@ -378,6 +396,9 @@ var Order = (function () {
     body.querySelectorAll('[data-pay]').forEach(function (b) {
       b.addEventListener('click', function () { payment = b.getAttribute('data-pay'); keepFields(); renderCheckout(); });
     });
+    body.querySelectorAll('[data-car]').forEach(function (b) {
+      b.addEventListener('click', function () { toCar = b.getAttribute('data-car') === '1'; keepFields(); renderCheckout(); });
+    });
     document.getElementById('ordSubmit').addEventListener('click', submit);
   }
 
@@ -386,6 +407,8 @@ var Order = (function () {
     var n = document.getElementById('ordName'), p = document.getElementById('ordPhone'), c = document.getElementById('ordNote');
     if (n && p) save('guest', { name: n.value.trim(), phone: p.value.trim() });
     if (c) save('note', c.value.trim());
+    var pl = document.getElementById('ordPlate'), cn = document.getElementById('ordCarNote');
+    if (pl && cn) save('car', { plate: pl.value.trim().toUpperCase(), note: cn.value.trim() });
   }
 
   function submit() {
@@ -395,6 +418,11 @@ var Order = (function () {
     var err = document.getElementById('ordError');
     if (name.length < 2) { err.textContent = 'Введите имя'; return; }
     if (String(phone).replace(/\D/g, '').length < 10) { err.textContent = 'Введите телефон полностью'; return; }
+    var car = null;
+    if (toCar && carOn()) {
+      keepFields(); car = load('car', {});
+      if (String(car.plate || '').replace(/\s/g, '').length < 3) { err.textContent = 'Введите номер машины — по нему вас найдут'; return; }
+    }
     var at0 = Date.now() + pickupMinutes(pickup) * 60000;
     save('guest', { name: name, phone: phone });
     if (cart.some(function (i) { return isStopped(i.name); }) || Preorders.slotFull(venue.id, at0) || !isOpenAt(at0) || shop().paused) {
@@ -421,6 +449,7 @@ var Order = (function () {
         code: pickupCode(),
         status: 'scheduled'
       };
+      if (car) order.car = { plate: car.plate.slice(0, 12), note: String(car.note || '').slice(0, 40) };
       if (token) order.humanToken = token;   // сервер проверит у Cloudflare и не сохранит
       /* Kaspi: заказ ждёт, пока кассир выставит счёт и подтвердит оплату */
       if (payment === 'kaspi') { order.status = 'awaiting'; order.payDue = now + (cfg.payMin || 5) * 60000; }
@@ -520,7 +549,10 @@ var Order = (function () {
           step(st === 'ready' || st === 'picked', 'Упакован') +
           step(st === 'picked', 'Выдан') +
         '</ol>' +
-        (order.arrived && st !== 'picked' ? '<div class="ord-arrived">Кафе знает, что вы на месте — заказ вынесут на выдачу.</div>' : '') +
+        (order.car && st !== 'picked' ? '<div class="ord-carline">Вынесем к машине: <b>' + esc(order.car.plate) + '</b>' + (order.car.note ? ' · ' + esc(order.car.note) : '') + '</div>' : '') +
+        (order.arrived && st !== 'picked' ? '<div class="ord-arrived">' + (order.car
+          ? 'Кафе знает, что вы подъехали — вынесут к машине, как только будет готово.'
+          : 'Кафе знает, что вы на месте — заказ вынесут на выдачу.') + '</div>' : '') +
         (late && !order.arrived
           ? '<div class="ord-label">Задерживаетесь? Кухня сдвинет старт</div>' +
             '<div class="ord-late">' +
@@ -532,7 +564,7 @@ var Order = (function () {
           return '<div>' + esc(i.name) + ' × ' + i.qty + '</div>';
         }).join('') + (order.note ? '<div><b>Комментарий:</b> ' + esc(order.note) + '</div>' : '') + '</div>' +
         (st === 'picked' ? '' : '<button class="btn" type="button" id="ordHere">' +
-          (order.arrived ? (st === 'ready' ? 'Я забрал заказ' : 'Жду у выдачи') : 'Я на месте') + '</button>') +
+          (order.arrived ? (st === 'ready' ? 'Я забрал заказ' : (order.car ? 'Жду в машине' : 'Жду у выдачи')) : (order.car ? 'Я подъехал' : 'Я на месте')) + '</button>') +
         ((venue.contacts || {}).map2gis ? '<a class="btn btn-ghost" target="_blank" rel="noopener" href="' + esc(venue.contacts.map2gis) + '">Маршрут в 2ГИС</a>' : '') +
         '<button class="btn btn-ghost" type="button" id="ordNew">' + (st === 'picked' ? 'Новый заказ' : 'Свернуть') + '</button>' +
         (st === 'scheduled' && order.paid
@@ -648,8 +680,9 @@ var Order = (function () {
     applyStop();
     listeners.forEach(function (fn) { fn(); });     // меню перерисует «Нет в наличии»
     /* Кафе поставило паузу, блюдо на стоп или заняли слот, пока гость собирает заказ */
-    var sig = JSON.stringify([shop().paused, shop().stop, shop().slotCap, shop().busyMin,
+    var sig = JSON.stringify([shop().paused, shop().stop, shop().slotCap, shop().busyMin, shop().car,
       Preorders.slotFull(venue.id, Date.now() + pickupMinutes(pickup) * 60000)]);
+    if (toCar && !carOn()) toCar = false;
     if (sig !== rulesSig) {
       var first = rulesSig === '';
       rulesSig = sig;
