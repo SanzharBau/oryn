@@ -21,8 +21,8 @@
    ============================================================================ */
 
 var ORYN_BACKEND = {
-  supabaseUrl: 'https://kajybhthqhexxwxnigyr.supabase.co',   // например 'https://abcdxyz.supabase.co'
-  anonKey: 'sb_publishable_uIc54YOxhAd44UZBfjASTA_cVVxaBB4',       // длинная строка «anon public»
+  supabaseUrl: '',   // пусто = ДЕМО. Для пилота: 'https://kajybhthqhexxwxnigyr.supabase.co'
+  anonKey: '',       // для пилота: 'sb_publishable_uIc54YOxhAd44UZBfjASTA_cVVxaBB4'
   turnstileSiteKey: '',   // Cloudflare Turnstile «не робот», публичный ключ сайта (секретный — только в базе, см. supabase/hardening.sql)
   idleHours: 12      // через сколько часов без действий экран хостес снова просит пароль
 };

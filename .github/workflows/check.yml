@@ -1,0 +1,26 @@
+name: Проверка сайта
+
+# Прогоняет главные сценарии гостя в настоящем браузере перед слиянием.
+# Красная галочка на PR = что-то сломалось, сливать нельзя.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Установить проверки и браузер
+        working-directory: tests
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Прогнать сценарии
+        working-directory: tests
+        run: npm test

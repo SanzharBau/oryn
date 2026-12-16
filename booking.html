@@ -6,9 +6,8 @@
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
   <title>Ваша бронь</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Jost:wght@300;400;500&display=swap">
+  <link rel="preload" href="fonts/jost-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="fonts/fonts.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body class="gx-body">
@@ -82,16 +81,21 @@
         card.innerHTML = '<div class="gx-icon ok">✓</div><h1>Ждём вас!</h1>' + details(b) +
           '<p class="gx-muted">Если планы поменяются, отмените бронь здесь же — это займёт секунду.</p>' +
           '<a class="btn" id="gxIcs" download="bron.ics">Добавить в календарь</a>' +
+          '<button class="btn btn-ghost" type="button" data-edit>Изменить время или гостей</button><div id="gxEdit"></div>' +
           '<button class="btn btn-ghost" type="button" data-answer="cancel">Отменить бронь</button>';
       } else {
         card.innerHTML = '<h1>Ваша бронь</h1>' + details(b) +
           '<p class="gx-muted">Подтвердите, пожалуйста, что придёте. Если не получается — отмените, и мы отдадим стол другим гостям.</p>' +
           '<button class="btn btn-coral" type="button" data-answer="confirm">Приду</button>' +
+          '<button class="btn btn-ghost" type="button" data-edit>Изменить время или гостей</button><div id="gxEdit"></div>' +
           '<button class="btn btn-ghost" type="button" data-answer="cancel">Отменить бронь</button>';
       }
       var ics = document.getElementById('gxIcs');
       if (ics) ics.href = icsLink(venue, Object.assign({ table: b.tableId }, b));
       bindAnswers(b);
+      bindEdit(b);
+      if (justAnswered === 'moved') card.insertAdjacentHTML('afterbegin',
+        '<div class="gx-moved">Бронь перенесена. Администратор подтвердит новое время.</div>');
     }
 
     function bindAnswers(b) {
@@ -104,6 +108,57 @@
             .then(function () { return OrynStore.guestGet(b.id); })
             .then(function (fresh) { show(fresh, answer); })
             .catch(function () { btn.disabled = false; alertBox('Не получилось отправить. Проверьте интернет и попробуйте ещё раз.'); });
+        });
+      });
+    }
+
+    /* Перенос: дата, время, гости. Занят ли стол на новое время, решает база. */
+    function bindEdit(b) {
+      var btn = card.querySelector('[data-edit]'), host = document.getElementById('gxEdit');
+      if (!btn || !host) return;
+      var cfg = venue.booking || {};
+      var table = b.tableId && venue.hall ? venue.hall.tables.filter(function (t) { return t.id === b.tableId; })[0] : null;
+      var maxG = table ? Math.max(1, table.seats) : (cfg.maxGuests || 10);
+      var times = buildTimeList(cfg.timeFrom || '10:00', cfg.timeTo || '23:00', cfg.step || 30);
+      if (times.indexOf(b.time) === -1) times.unshift(b.time);
+      var g = ''; for (var i = 1; i <= maxG; i++) g += '<option value="' + i + '"' + (i === b.guests ? ' selected' : '') + '>' + i + ' ' + guestWord(i) + '</option>';
+      btn.addEventListener('click', function () {
+        if (host.innerHTML) { host.innerHTML = ''; return; }
+        host.innerHTML =
+          '<div class="gx-edit">' + quickDatesHtml('gxDate') +
+          '<div class="field"><label for="gxDate">Дата</label><input type="date" id="gxDate" min="' + todayISO() + '" value="' + esc(b.date) + '"></div>' +
+          '<div class="row2"><div class="field"><label for="gxTime">Время</label><select id="gxTime">' +
+            times.map(function (t) { return '<option' + (t === b.time ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select></div>' +
+          '<div class="field"><label for="gxGuests">Гостей</label><select id="gxGuests">' + g + '</select></div></div>' +
+          (table ? '<p class="gx-muted">Стол ' + esc(table.id) + ' останется за вами, если он свободен в это время.</p>' : '') +
+          '<div class="form-error" id="gxEditErr"></div>' +
+          '<button class="btn" type="button" id="gxMove">Перенести бронь</button></div>';
+        var d = document.getElementById('gxDate');
+        host.querySelectorAll('.qd').forEach(function (q) {
+          q.addEventListener('click', function () { d.value = q.getAttribute('data-date'); syncQuickDates(d); });
+        });
+        d.addEventListener('change', function () { syncQuickDates(d); });
+        syncQuickDates(d);
+        document.getElementById('gxMove').addEventListener('click', function () {
+          var go = this, err = document.getElementById('gxEditErr');
+          var date = d.value, time = document.getElementById('gxTime').value, guests = Number(document.getElementById('gxGuests').value);
+          if (!date || date < todayISO()) { err.textContent = 'Выберите дату не раньше сегодняшней'; return; }
+          if (date === todayISO()) {
+            var n = new Date(), hhmm = String(n.getHours()).padStart(2, '0') + ':' + String(n.getMinutes()).padStart(2, '0');
+            if (time < hhmm) { err.textContent = 'Это время сегодня уже прошло'; return; }
+          }
+          if (date === b.date && time === b.time && guests === b.guests) { err.textContent = 'Ничего не изменилось'; return; }
+          go.disabled = true; err.textContent = '';
+          OrynStore.guestReschedule(b.id, date, time, guests).then(function (res) {
+            if (res === 'ok') return OrynStore.guestGet(b.id).then(function (fresh) { show(fresh, 'moved'); });
+            err.textContent = ({
+              table_taken: 'Этот стол на это время занят. Выберите другое время или отмените бронь и выберите другой стол.',
+              too_many: 'Бронь уже переносили три раза. Позвоните в заведение' + (venuePhone(venue) ? ': ' + venuePhone(venue) : '') + '.',
+              not_found: 'Эту бронь уже нельзя изменить. Свяжитесь с заведением.',
+              bad: 'Проверьте дату, время и число гостей'
+            })[res] || 'Не получилось перенести. Попробуйте ещё раз.';
+            go.disabled = false;
+          }).catch(function () { err.textContent = 'Не получилось отправить. Проверьте интернет и попробуйте ещё раз.'; go.disabled = false; });
         });
       });
     }
