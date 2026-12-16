@@ -478,6 +478,31 @@ var OrynStore = (function () {
     return rpc('guest_respond', { p_id: id, p_answer: answer });
   }
 
+  /* Перенос брони гостем: новая дата, время, число гостей.
+     Ответ: 'ok' | 'not_found' | 'bad' | 'too_many' | 'table_taken'.
+     Правила те же, что в supabase/guest-reschedule.sql. */
+  function guestReschedule(id, date, time, guests) {
+    if (!LIVE) {
+      var all = demoAll(), mine = all.filter(function (b) { return b.id === id && ['new', 'confirmed'].indexOf(b.status) !== -1; })[0];
+      if (!mine) return Promise.resolve('not_found');
+      if (!date || date < todayISO() || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time || '') || !(guests >= 1 && guests <= 50)) return Promise.resolve('bad');
+      if ((mine.reschedules || 0) >= 3) return Promise.resolve('too_many');
+      var m = Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+      var taken = mine.tableId && all.some(function (o) {
+        return o.id !== mine.id && o.venueId === mine.venueId && o.date === date && o.tableId === mine.tableId &&
+               ['new', 'confirmed', 'seated'].indexOf(o.status) !== -1 &&
+               Math.abs(Number(o.time.slice(0, 2)) * 60 + Number(o.time.slice(3)) - m) < 105;
+      });
+      if (taken) return Promise.resolve('table_taken');
+      demoAudit(mine.venueId, 'booking.update', mine.id, { when: [mine.date + ' ' + mine.time, date + ' ' + time], actor: 'guest' });
+      mine.date = date; mine.time = time; mine.guests = guests; mine.status = 'new';
+      mine.guestReply = null; mine.remindedAt = null; mine.reschedules = (mine.reschedules || 0) + 1;
+      demoSave(all);
+      return Promise.resolve('ok');
+    }
+    return rpc('guest_reschedule', { p_id: id, p_date: date, p_time: time, p_guests: guests });
+  }
+
   /* Оценка после визита */
   function feedbackDemoAll() {
     try { return JSON.parse(localStorage.getItem(FEEDBACK_KEY)) || []; } catch (e) { return []; }
@@ -768,7 +793,7 @@ var OrynStore = (function () {
     create: create, busy: busy, list: list, update: update,
     signIn: signIn, signOut: signOut, signedIn: signedIn, userEmail: userEmail,
     onChange: onChange, seedDemo: seedDemo,
-    guestGet: guestGet, guestRespond: guestRespond, sendFeedback: sendFeedback, feedbackFor: feedbackFor,
+    guestGet: guestGet, guestRespond: guestRespond, guestReschedule: guestReschedule, sendFeedback: sendFeedback, feedbackFor: feedbackFor,
     phoneKey: phoneKey, guestBook: guestBook, saveGuest: saveGuest, seedHistory: seedHistory
   };
 })();
