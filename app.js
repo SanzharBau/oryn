@@ -1169,6 +1169,7 @@ function createBookingModal(venue) {
         '<label class="consent"><input type="checkbox" id="bkConsent"> <span>Согласен(на) на обработку персональных данных. ' +
           '<a href="' + pageUrl('privacy', venue.id) + '" target="_blank" rel="noopener">Как мы их храним</a></span></label>' +
         '<div class="form-error" id="bookingError"></div>' +
+        '<div id="bookingFallback"></div>' +
         '<button class="btn" id="bookingSubmit">Отправить заявку</button>' +
       '</div>' +
 
@@ -1285,6 +1286,22 @@ function bookingErrorText(err, venue) {
   return 'Не получилось отправить заявку. Проверьте интернет и попробуйте ещё раз' + (tel ? ' или позвоните: ' + tel : '');
 }
 
+/* Сбой связи с базой: заявку не теряем — предлагаем отправить её в WhatsApp
+   заведения готовым текстом или позвонить. Для кодов вроде «стол занят» это не нужно. */
+function bookingFallbackHtml(err, venue, b) {
+  if (err && err.code) return '';
+  var c = venue.contacts || {}, parts = [];
+  var text = 'Здравствуйте! Хочу забронировать' + (b.tableId ? ' стол ' + b.tableId : ' стол') + ' в «' + venue.name + '»: ' +
+             prettyDate(b.date) + ', ' + b.time + ', ' + b.guests + ' ' + guestWord(b.guests) + '. Имя: ' + b.name +
+             (b.note ? '. ' + b.note : '') + '.';
+  if (onlyDigits(c.whatsapp || '').length >= 10) {
+    parts.push('<a class="btn btn-ghost" target="_blank" rel="noopener" href="' + esc(waUrl(c.whatsapp, text)) + '">Отправить заявку в WhatsApp</a>');
+  }
+  var tel = venuePhone(venue);
+  if (tel) parts.push('<a class="btn btn-ghost" href="tel:+' + onlyDigits(tel) + '">Позвонить: ' + esc(tel) + '</a>');
+  return parts.length ? '<div class="done-actions' + (parts.length === 1 ? ' one' : '') + '">' + parts.join('') + '</div>' : '';
+}
+
 function updateDepositNote(venue) {
   if (bookingMode === 'waitlist') return;
   var amount = depositFor(venue, {
@@ -1353,6 +1370,7 @@ function openBooking(table, preset) {
   }
 
   document.getElementById('bookingError').textContent = '';
+  document.getElementById('bookingFallback').innerHTML = '';
   document.getElementById('bookingForm').style.display = '';
   document.getElementById('bookingDone').style.display = 'none';
   bookingOpenedAt = Date.now();
@@ -1464,6 +1482,8 @@ function submitBooking(venue) {
     showBookingDone(venue, booking);
   }).catch(function (err) {
     showError(bookingErrorText(err, venue));
+    var fb = document.getElementById('bookingFallback');
+    if (fb) fb.innerHTML = bookingFallbackHtml(err, venue, booking);
     if (err && err.code === 'table_taken' && typeof window.onBookingRejected === 'function') window.onBookingRejected(booking);
   }).then(function () {
     submitBtn.disabled = false;
