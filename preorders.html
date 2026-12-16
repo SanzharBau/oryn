@@ -348,6 +348,47 @@
         '<span>' + (o.paid ? 'оплачен' : 'оплата на месте') + ' · ' + money(o.total) + '</span></div>';
     }
 
+    /* ------------------------------------------------------------------------
+       WHATSAPP ГОСТЮ
+       ------------------------------------------------------------------------
+       Автоотправка в WhatsApp требует платного WhatsApp Business API, поэтому
+       сейчас так же, как на экране хостес: кнопка открывает чат с гостем и
+       готовым текстом, остаётся нажать «Отправить». Текст зависит от того,
+       в каком состоянии заказ. Отметка «отправлено» хранится у заказа.
+       ------------------------------------------------------------------------ */
+    function waMessage(o, b) {
+      var hi = 'Здравствуйте' + (o.name && o.name !== 'По звонку' ? ', ' + o.name : '') + '! ' + venue.name + ': ';
+      var link = siteUrl('menu', { id: venue.id });
+      var num = 'заказ №' + o.number;
+      var hold = Preorders.settings(V).holdMin;
+      if (b === 'pay') {
+        return o.invoiced
+          ? hi + num + ' на ' + money(o.total) + '. Мы отправили счёт в Kaspi на этот номер. Откройте приложение Kaspi.kz и подтвердите оплату до ' + clock(o.payDue) + '. Пока оплаты нет, кухня не начинает.'
+          : hi + num + ' на ' + money(o.total) + ' принят. Сейчас выставим счёт в Kaspi на этот номер, подтвердите оплату в приложении Kaspi.kz. Без оплаты кухня не начнёт.';
+      }
+      if (b === 'plan' || b === 'due') {
+        return hi + num + ' оплачен. Кухня начнёт в ' + clock(Preorders.startAt(o)) + ', будет готов и упакован к ' + clock(o.readyAt) +
+          '. Код выдачи: ' + (o.code || o.number) + '. Опаздываете? Сдвинуть время можно здесь: ' + link;
+      }
+      if (b === 'cook') {
+        return hi + 'начали готовить ' + num + ', будет готов к ' + clock(o.readyAt) + '. Код выдачи: ' + (o.code || o.number) + '.';
+      }
+      if (b === 'ready') {
+        return hi + num + ' готов и ждёт вас на выдаче! Код выдачи: ' + (o.code || o.number) + '. Держим горячим до ' + clock(Math.max(o.doneAt || o.readyAt, o.readyAt) + hold * 60000) + '.';
+      }
+      if (b === 'refund') {
+        return hi + num + ' отменён. Вернём ' + money(o.total) + ' на ваш Kaspi в ближайшее время. Извините за неудобство!';
+      }
+      return '';
+    }
+    function waButton(o, b) {
+      var text = waMessage(o, b);
+      if (!text || !o.phone) return '';
+      var sent = o.wa && o.wa[b];
+      return '<a class="pre-wa' + (sent ? ' sent' : '') + '" href="' + esc(waUrl(o.phone, text)) + '" target="_blank" rel="noopener" data-wa="' + b + '" data-wa-id="' + o.id + '">' +
+        (sent ? '✓ В WhatsApp отправлено в ' + clock(sent) + ' · ещё раз' : 'Написать в WhatsApp') + '</a>';
+    }
+
     function card(o, b, now) {
       var start = Preorders.startAt(o);
       var hold = Preorders.settings(V).holdMin;
@@ -365,6 +406,7 @@
               '<div class="pre-meta">' + (o.invoiced ? 'Счёт отправлен. Гость оплатил — нажмите «Оплачено».' : 'Кухня не начинает, пока нет оплаты.') +
                 ' Снимется сам через <b data-count="' + o.payDue + '"></b></div>' +
               '<div class="pre-meta">' + o.items.map(function (i) { return i.qty + '× ' + esc(i.name); }).join(', ') + '</div>' +
+              waButton(o, 'pay') +
             '</div><div class="pre-actions">' +
               (o.invoiced
                 ? '<button type="button" class="btn kds-btn" data-paid="' + o.id + '">Оплачено</button>'
@@ -380,6 +422,7 @@
             '<div class="pre-body"><div class="pre-main">' +
               '<div class="pre-big"><span>Вернуть гостю</span><b class="pre-sum bad">' + money(o.total) + '</b></div>' +
               '<div class="pre-meta">' + why + '. Оформите возврат этого платежа в Kaspi Pay · номер ' + phone + '</div>' +
+              waButton(o, 'refund') +
             '</div><div class="pre-actions">' +
               '<button type="button" class="btn kds-btn" data-refunded="' + o.id + '">Возврат сделан</button>' +
             '</div></div>' +
@@ -412,7 +455,7 @@
       }
 
       return '<div class="' + cls + '" data-order="' + o.id + '">' + head(o) +
-          '<div class="pre-body"><div class="pre-main">' + meta + itemsHtml(o) + '</div>' + action + '</div>' +
+          '<div class="pre-body"><div class="pre-main">' + meta + itemsHtml(o) + waButton(o, b) + '</div>' + action + '</div>' +
         '</div>';
     }
 
@@ -466,7 +509,7 @@
     }
 
     function sig(all, now) {
-      return all.map(function (o) { return o.id + bucket(o, now) + (o.arrived ? 'a' : '') + (o.invoiced ? 'i' : '') + o.readyAt; }).join('|');
+      return all.map(function (o) { return o.id + bucket(o, now) + (o.arrived ? 'a' : '') + (o.invoiced ? 'i' : '') + (o.wa ? 'w' + Object.keys(o.wa).length : '') + o.readyAt; }).join('|');
     }
 
     function renderTimeline(all, now) {
@@ -574,6 +617,19 @@
     /* ------------------------------------------------------------------------
        5. КНОПКИ: «Начали», «Готово, упаковано», «Выдан»
        ------------------------------------------------------------------------ */
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest('[data-wa]'); if (!a) return;
+      var id = a.getAttribute('data-wa-id'), kind = a.getAttribute('data-wa');
+      /* Обновляем после перехода по ссылке: иначе перерисовка убрала бы ссылку раньше времени */
+      setTimeout(function () {
+        var o = Preorders.get(V, id); if (!o) return;
+        var wa = Object.assign({}, o.wa || {}); wa[kind] = Date.now();
+        Preorders.update(V, id, { wa: wa });
+        toast('Откройте вкладку WhatsApp и нажмите «Отправить»');
+        render();
+      }, 400);
+    });
+
     var armedCancel = '';
     document.addEventListener('click', function (e) {
       var t = e.target.closest('[data-invoice],[data-paid],[data-refunded],[data-cancel],[data-copy]');
