@@ -1299,7 +1299,7 @@ function bookingFallbackHtml(err, venue, b) {
   }
   var tel = venuePhone(venue);
   if (tel) parts.push('<a class="btn btn-ghost" href="tel:+' + onlyDigits(tel) + '">Позвонить: ' + esc(tel) + '</a>');
-  return parts.length ? '<div class="done-actions' + (parts.length === 1 ? ' one' : '') + '">' + parts.join('') + '</div>' : '';
+  return parts.length ? '<div class="done-actions one">' + parts.join('') + '</div>' : '';
 }
 
 function updateDepositNote(venue) {

@@ -3670,3 +3670,6 @@ body.has-cart .action-bar { display: none; }
 .gx-edit { padding: 16px 0 4px; text-align: left; }
 .gx-moved { padding: 10px 12px; background: #E3F4EC; color: #11694C; font-size: 14px; }
 .gx-card .quick-dates { justify-content: center; }
+
+#bookingFallback { margin-bottom: 12px; }
+#bookingFallback .btn { min-height: 48px; }
