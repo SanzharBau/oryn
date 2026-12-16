@@ -314,14 +314,17 @@ function heroVideoSrc(el) {
 }
 
 function heroVideoHtml(video, label) {
-  var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var conn = navigator.connection || {};
+  /* Экономия трафика или медленная сеть: остаётся кадр-заставка, видео не качаем */
+  var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+             conn.saveData === true || /(^|-)2g$/.test(conn.effectiveType || '');
   var src = (NARROW_SCREEN.matches && video.tall) || video.wide || video.tall;
 
   return '<video class="hero-video" src="' + esc(src) + '"' +
            ' data-wide="' + esc(video.wide || '') + '" data-tall="' + esc(video.tall || '') + '"' +
            (video.poster ? ' poster="' + esc(video.poster) + '"' : '') +
            (calm ? '' : ' autoplay loop') +
-           ' muted playsinline preload="auto" aria-label="' + esc(label) + '"></video>';
+           ' muted playsinline preload="' + (calm ? 'none' : 'metadata') + '" aria-label="' + esc(label) + '"></video>';
 }
 
 /* Форма экрана изменилась — подменяем ролик, если нужен другой */
