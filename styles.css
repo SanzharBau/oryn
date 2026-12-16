@@ -3726,7 +3726,8 @@ body.has-cart .action-bar { display: none; }
 .gp-page [hidden] { display: none !important; }
 
 
-/* ============================================================================
+/* =====================================================================
+
    ПРОЩЕ ДЛЯ ГОСТЯ: быстрые даты, «не вы?», фильтры, «открыто сейчас»,
    ближайшая бронь на главной, «Мои брони» (my.html)
    ============================================================================ */
@@ -3818,3 +3819,14 @@ body.has-cart .action-bar { display: none; }
 .delivery-box { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--red); }
 .delivery-links { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 8px; }
 .delivery-note { font-size: 13px; color: var(--muted, #6F6167); }
+
+/* Повторный сигнал и «вынос к машине» (предзаказ) */
+.pre-alarm .pre-due { animation-duration: 0.7s; border-width: 2px; }
+.pre-alarm .kds-clock b { color: #C0392B; }
+.pre-ring { font-size: 13px; color: #8A4A42; }
+.pre-car { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 8px 0 4px; padding: 8px 10px; border-radius: 8px; background: #EEF3FB; color: #1F3B66; font-size: 14px; }
+.pre-car span { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+.pre-car b { font-family: inherit; font-variant-numeric: lining-nums tabular-nums; font-size: 17px; letter-spacing: 0.04em; }
+.ord-car { margin-top: 10px; }
+.ord-carline { margin: 10px 0 0; padding: 8px 12px; border-radius: 8px; background: #EEF3FB; color: #1F3B66; font-size: 14px; }
+.ord-carline b { letter-spacing: 0.04em; }
