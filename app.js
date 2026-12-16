@@ -1564,6 +1564,34 @@ function icsLink(venue, b) {
 /* Есть фото — показываем фото, нет — цветную заглушку в цвете раздела.
    Фото добавляются по одному, вёрстку править не нужно.
    place — где рисуем: 'in-card', 'in-reco' или 'in-modal'. */
+/* ============================================================================
+   МЕТКИ БЛЮД: халяль, вегетарианское, для детей, аллергены
+   ----------------------------------------------------------------------------
+   Данные — поля tags и allergens у блюда в venues.js (даёт ресторан).
+   ============================================================================ */
+var DISH_TAGS = {
+  halal: 'Халяль', veg: 'Вегетарианское', vegan: 'Веган', kids: 'Детям', spicy: 'Острое'
+};
+var DISH_ALLERGENS = {
+  gluten: 'Глютен', milk: 'Молоко', egg: 'Яйца', nuts: 'Орехи',
+  fish: 'Рыба', seafood: 'Морепродукты', soy: 'Соя', sesame: 'Кунжут'
+};
+function dishTagsHtml(dish) {
+  var out = (dish.tags || []).filter(function (t) { return DISH_TAGS[t]; }).map(function (t) {
+    return '<span class="dtag dtag-' + t + '">' + DISH_TAGS[t] + '</span>';
+  });
+  return out.length ? '<div class="dtags">' + out.join('') + '</div>' : '';
+}
+function dishAllergensHtml(dish) {
+  if (!dish.allergens) return '';
+  var list = dish.allergens.filter(function (a) { return DISH_ALLERGENS[a]; }).map(function (a) { return DISH_ALLERGENS[a]; });
+  return '<div class="dallergens"><b>Аллергены:</b> ' + (list.length ? esc(list.join(', ')) : 'нет в составе') +
+         '. Если есть аллергия, уточните у официанта.</div>';
+}
+function venueHasDishTags(venue) {
+  return (venue.menu || []).some(function (s) { return s.items.some(function (d) { return d.tags && d.tags.length; }); });
+}
+
 function dishImageHtml(dish, color, place) {
   /* Плашка «СТОП» поверх картинки, если блюдо кончилось */
   var stop = dish.stop ? '<span class="dish-stop">СТОП</span>' : '';
