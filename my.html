@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Мои брони — Orын</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Jost:wght@300;400;500&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="gx-body">
+
+  <!-- ==========================================================================
+       МОИ БРОНИ — все брони, сделанные с этого телефона
+       --------------------------------------------------------------------------
+       Список хранится в браузере гостя (GuestDevice в app.js), свежий
+       статус каждой брони берём из базы по её id (OrynStore.guestGet).
+       Вход и пароль не нужны: гость просто открывает my.html.
+       ========================================================================== -->
+
+  <main class="gx my">
+    <div class="gx-brand"><b>Мои брони</b><span id="myLang"></span></div>
+    <div id="myList"><div class="gx-card"><p class="gx-muted">Загружаем…</p></div></div>
+    <div class="my-foot">
+      <a class="link-more" href="index.html#venuesHead">Найти заведение</a>
+      <button type="button" class="my-forget" id="myForget">Забыть меня на этом телефоне</button>
+    </div>
+    <p class="gx-foot">Бронь через <a href="index.html">Orын</a></p>
+  </main>
+
+  <script src="venues.js"></script>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="bookings-store.js"></script>
+  <script>
+    applyTheme(platform.theme);
+    if (typeof langSwitchHtml === 'function') document.getElementById('myLang').innerHTML = langSwitchHtml();
+    var host = document.getElementById('myList');
+
+    var STATUS = {
+      'new':       { text: 'Ждёт подтверждения', cls: '' },
+      'confirmed': { text: 'Подтверждена',       cls: 'ok' },
+      'waitlist':  { text: 'Лист ожидания',      cls: '' },
+      'cancelled': { text: 'Отменена',           cls: 'off' },
+      'no_show':   { text: 'Не пришли',          cls: 'off' },
+      'seated':    { text: 'Были в гостях',      cls: 'done' },
+      'done':      { text: 'Были в гостях',      cls: 'done' }
+    };
+
+    function cardHtml(item, b) {
+      var v = venues[item.venueId];
+      var x = Object.assign({}, item, b || {});
+      var past = x.date < todayISO();
+      var st = STATUS[x.status] || (past ? STATUS.done : STATUS['new']);
+      if (x.guestReply === 'confirmed' && x.status === 'new') st = { text: 'Вы подтвердили', cls: 'ok' };
+      var open = !past && x.status !== 'cancelled' && x.status !== 'no_show';
+      var map = (v.contacts || {}).map2gis;
+      var link = siteUrl('booking', { id: item.venueId, b: item.id });
+      var again = siteUrl('venue', { id: item.venueId, guests: x.guests }) + '#hallBand';
+      return '<div class="gx-card my-card' + (open ? '' : ' is-past') + '">' +
+          '<div class="my-top"><b>' + esc(v.name) + '</b><span class="my-st ' + st.cls + '">' + esc(st.text) + '</span></div>' +
+          '<div class="gx-when">' + esc(prettyDate(x.date)) + ', ' + esc(x.time) + '</div>' +
+          '<div class="gx-meta">' + x.guests + ' ' + guestWord(x.guests) + (x.tableId || x.table ? ' · стол ' + esc(x.tableId || x.table) : '') +
+            ((v.contacts || {}).address ? ' · ' + esc(v.contacts.address) : '') + '</div>' +
+          (open
+            ? '<a class="btn" href="' + link + '">' + (x.status === 'new' && x.guestReply !== 'confirmed' ? 'Подтвердить или отменить' : 'Открыть бронь') + '</a>' +
+              '<div class="done-actions">' +
+                '<button type="button" class="btn btn-ghost" data-share="' + esc(item.id) + '">Позвать друзей</button>' +
+                (map ? '<a class="btn btn-ghost" href="' + esc(map) + '" target="_blank" rel="noopener">Как добраться</a>'
+                     : (venuePhone(v) ? '<a class="btn btn-ghost" href="tel:+' + onlyDigits(venuePhone(v)) + '">Позвонить</a>' : '')) +
+              '</div>'
+            : '<div class="done-actions">' +
+                (past && x.status !== 'cancelled' ? '<a class="btn btn-ghost" href="' + siteUrl('review', { id: item.venueId, b: item.id }) + '">Оценить вечер</a>' : '') +
+                '<a class="btn btn-ghost" href="' + again + '">Забронировать снова</a>' +
+              '</div>') +
+        '</div>';
+    }
+
+    function render() {
+      var list = GuestDevice.bookings().filter(function (b) { return venues[b.venueId]; });
+      if (!list.length) {
+        host.innerHTML = '<div class="gx-card"><div class="gx-icon">✦</div><h1>Пока пусто</h1>' +
+          '<p class="gx-muted">Здесь появятся брони, которые вы сделаете с этого телефона. ' +
+          'Подтвердить, отменить или позвать друзей можно будет в одно нажатие.</p>' +
+          '<a class="btn" href="index.html#venuesHead">Выбрать заведение</a></div>';
+        return;
+      }
+      var today = todayISO();
+      function key(b) { return b.date + ' ' + b.time; }
+      var upcoming = list.filter(function (b) { return b.date >= today; }).sort(function (a, b) { return key(a) < key(b) ? -1 : 1; });
+      var past = list.filter(function (b) { return b.date < today; }).sort(function (a, b) { return key(a) > key(b) ? -1 : 1; });
+
+      Promise.all(list.map(function (item) {
+        return (typeof OrynStore !== 'undefined' ? OrynStore.guestGet(item.id) : Promise.resolve(null))
+          .then(function (b) { return [item.id, b]; }, function () { return [item.id, null]; });
+      })).then(function (pairs) {
+        var fresh = {};
+        pairs.forEach(function (p) { fresh[p[0]] = p[1]; });
+        var html = '';
+        if (upcoming.length) html += '<h2 class="my-h">Впереди</h2>' + upcoming.map(function (i) { return cardHtml(i, fresh[i.id]); }).join('');
+        else html += '<div class="gx-card"><p class="gx-muted">Предстоящих броней нет.</p><a class="btn" href="index.html#venuesHead">Забронировать стол</a></div>';
+        if (past.length) html += '<h2 class="my-h">Прошедшие</h2>' + past.map(function (i) { return cardHtml(i, fresh[i.id]); }).join('');
+        host.innerHTML = html;
+        host.querySelectorAll('[data-share]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var item = list.filter(function (x) { return x.id === btn.getAttribute('data-share'); })[0];
+            shareBooking(venues[item.venueId], Object.assign({}, item, fresh[item.id] || {}));
+          });
+        });
+      });
+    }
+
+    /* «Забыть меня»: в два нажатия, стирает имя, телефон и список с этого устройства.
+       Сами брони у заведения остаются — их отменяют на странице брони. */
+    var forget = document.getElementById('myForget');
+    forget.addEventListener('click', function () {
+      if (!forget.dataset.sure) {
+        forget.dataset.sure = '1';
+        forget.textContent = 'Стереть имя, телефон и список? Нажмите ещё раз';
+        return;
+      }
+      GuestDevice.forgetAll();
+      forget.textContent = 'Готово, данные стёрты с этого телефона';
+      forget.disabled = true;
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>
