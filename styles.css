@@ -3819,7 +3819,7 @@ body.has-cart .action-bar { display: none; }
 .delivery-box { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--red); }
 .delivery-links { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 8px; }
 .delivery-note { font-size: 13px; color: var(--muted, #6F6167); }
-=======
+
 /* Повторный сигнал и «вынос к машине» (предзаказ) */
 .pre-alarm .pre-due { animation-duration: 0.7s; border-width: 2px; }
 .pre-alarm .kds-clock b { color: #C0392B; }
