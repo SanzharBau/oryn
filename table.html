@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Заказ со стола — Orын</title>
+  <link rel="preload" href="fonts/jost-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="fonts/fonts.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="gx-body tb-body">
+  <!-- ==========================================================================
+       СТОЛ ПО QR — гость сидит в зале и сканирует код на столе
+       --------------------------------------------------------------------------
+       table.html?id=circus&t=Д5            — заказ со стола
+       table.html?id=circus&t=Д5&b=…&d=…&tm=… — предзаказ блюд к брони:
+                                              кухня начнёт, когда гость придёт
+       Меню берётся из venues.js, заказы и вызовы — table-store.js.
+       Официант видит всё на экране waiter.html.
+       ========================================================================== -->
+  <main class="tb">
+    <header class="tb-head">
+      <div>
+        <b id="tbVenue"></b>
+        <span id="tbWhere"></span>
+      </div>
+      <a class="tb-gift" id="tbGiftLink" hidden>Сертификат</a>
+    </header>
+
+    <!-- Статус: официант идёт, счёт несут, стол закрыт -->
+    <div id="tbStatus"></div>
+
+    <div class="tb-actions" id="tbActions">
+      <button type="button" class="btn btn-ghost" id="tbCallWaiter">Позвать официанта</button>
+      <button type="button" class="btn" id="tbAskBill">Попросить счёт</button>
+    </div>
+
+    <nav class="tb-tabs" id="tbTabs">
+      <button type="button" data-tab="menu" class="on">Меню</button>
+      <button type="button" data-tab="bill">Мой счёт <span id="tbBillCount"></span></button>
+    </nav>
+
+    <section id="tbMenu">
+      <div class="tb-sections" id="tbSections"></div>
+      <div id="tbMenuList"></div>
+    </section>
+
+    <section id="tbBill" hidden></section>
+
+    <p class="gx-foot">Заказ через <a href="index.html">Orын</a> · деньги идут напрямую заведению</p>
+  </main>
+
+  <!-- Плашка корзины внизу -->
+  <div class="tb-cart" id="tbCart" hidden>
+    <button type="button" class="btn btn-coral" id="tbCartBtn"></button>
+  </div>
+
+  <!-- Окно корзины -->
+  <div class="overlay" id="tbCartOverlay">
+    <div class="modal">
+      <button class="close-btn" type="button" data-close aria-label="Закрыть">&times;</button>
+      <div class="modal-body">
+        <h2 id="tbCartTitle">Ваш заказ</h2>
+        <div id="tbCartList"></div>
+        <div class="field"><label for="tbNote">Пожелания кухне</label>
+          <input id="tbNote" maxlength="140" placeholder="Без лука, соус отдельно…"></div>
+        <button type="button" class="btn btn-coral" id="tbSend"></button>
+        <p class="gx-muted tb-small" id="tbSendNote"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Окно счёта: способ оплаты, чаевые, деление -->
+  <div class="overlay" id="tbPayOverlay">
+    <div class="modal">
+      <button class="close-btn" type="button" data-close aria-label="Закрыть">&times;</button>
+      <div class="modal-body" id="tbPayBody"></div>
+    </div>
+  </div>
+
+  <script src="venues.js"></script>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+  <script src="table-store.js"></script>
+  <script>
+    applyTheme(platform.theme);
+    var params = new URLSearchParams(location.search);
+    var venue = getVenue();
+    var cfg = venue.dineIn || null;
+    var TABLE = (params.get('t') || '').slice(0, 12);
+    var PRE = params.get('b') ? { id: params.get('b').slice(0, 40), date: (params.get('d') || '').slice(0, 10), time: (params.get('tm') || '').slice(0, 5) } : null;
+    var money = TableService.money, priceNum = TableService.priceNum;
+    var cart = {};      // имя блюда -> количество
+    var tipPct = cfg && cfg.tips ? cfg.tips[Math.min(2, cfg.tips.length - 1)] : 0;
+    var PAY = { kaspi: 'Kaspi QR', card: 'Картой', cash: 'Наличными' };
+    var ST = { 'new': 'Ждёт подтверждения', cooking: 'Готовится', served: 'Подано', pre: 'Ждёт вашего прихода' };
+
+    document.getElementById('tbVenue').textContent = venue.name;
+    document.title = venue.name + ' — ' + (PRE ? 'блюда к брони' : 'стол ' + TABLE);
+
+    if (!cfg || (!TABLE && !PRE) || (PRE && !cfg.preorder)) {
+      document.querySelector('.tb').innerHTML =
+        '<div class="gx-card"><div class="gx-icon">✦</div><h1>Заказ со стола не подключён</h1>' +
+        '<p class="gx-muted">Отсканируйте QR-код на столе ещё раз или позовите официанта.</p>' +
+        '<a class="btn" href="' + siteUrl('menu', { id: venue.id }) + '">Посмотреть меню</a></div>';
+    } else init();
+
+    function init() {
+      document.getElementById('tbWhere').textContent = PRE
+        ? 'Блюда к брони · ' + (PRE.date ? prettyDate(PRE.date) + ', ' : '') + PRE.time + (TABLE ? ' · стол ' + TABLE : '')
+        : 'Стол ' + TABLE;
+      if (venue.gift) {
+        var g = document.getElementById('tbGiftLink');
+        g.href = siteUrl('gift', { id: venue.id }); g.hidden = false;
+      }
+      if (PRE) {
+        document.getElementById('tbActions').hidden = true;
+        document.getElementById('tbTabs').hidden = true;
+      }
+      renderMenu();
+      renderCart();
+      renderState();
+      TableService.onChange(renderState);
+      setInterval(renderState, 15000);   // «официант идёт 3 мин»
+
+      document.querySelectorAll('#tbTabs button').forEach(function (b) {
+        b.addEventListener('click', function () { tab(b.getAttribute('data-tab')); });
+      });
+      document.getElementById('tbCallWaiter').addEventListener('click', function () {
+        TableService.addCall(venue.id, TABLE, 'waiter');
+        toastTb('Официант уже знает. Подойдёт к столу ' + TABLE + '.');
+      });
+      document.getElementById('tbAskBill').addEventListener('click', openPay);
+      document.getElementById('tbCartBtn').addEventListener('click', function () { openOverlay('tbCartOverlay'); renderCartList(); });
+      document.getElementById('tbSend').addEventListener('click', sendOrder);
+      document.querySelectorAll('[data-close]').forEach(function (b) {
+        b.addEventListener('click', function () { b.closest('.overlay').classList.remove('open'); });
+      });
+    }
+
+    function tab(name) {
+      document.querySelectorAll('#tbTabs button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tab') === name); });
+      document.getElementById('tbMenu').hidden = name !== 'menu';
+      document.getElementById('tbBill').hidden = name !== 'bill';
+      window.scrollTo(0, 0);
+    }
+    function openOverlay(id) { document.getElementById(id).classList.add('open'); }
+    function toastTb(text) {
+      var el = document.getElementById('tbToast');
+      if (!el) { el = document.createElement('div'); el.id = 'tbToast'; el.className = 'tb-toast'; document.body.appendChild(el); }
+      el.textContent = text; el.classList.add('show');
+      clearTimeout(el._t); el._t = setTimeout(function () { el.classList.remove('show'); }, 3500);
+    }
+
+    /* ---------------- Меню ---------------- */
+    function dishByName(name) {
+      var hit = null;
+      venue.menu.forEach(function (s) { s.items.forEach(function (d) { if (d.name === name) hit = d; }); });
+      return hit;
+    }
+    function renderMenu() {
+      var chips = '', html = '';
+      venue.menu.forEach(function (s) {
+        chips += '<button type="button" class="qd" data-sec="' + esc(s.id) + '">' + esc(s.section) + '</button>';
+        html += '<h2 class="tb-sec" id="tbs-' + esc(s.id) + '">' + esc(s.section) + '</h2>';
+        s.items.forEach(function (d) {
+          var thumb = d.photo
+            ? '<img src="' + esc(d.photo) + '" alt="" loading="lazy">'
+            : '<span>' + esc(d.emoji || '🍽️') + '</span>';
+          html += '<div class="tb-dish' + (d.stop ? ' stopped' : '') + '" data-dish="' + esc(d.name) + '">' +
+              '<div class="tb-thumb" style="background:' + esc(s.color || 'var(--sand)') + '">' + thumb + '</div>' +
+              '<div class="tb-dmain"><b>' + esc(d.name) + '</b><small>' + esc(d.compo || '') + '</small>' +
+                (typeof dishTagsHtml === 'function' ? dishTagsHtml(d) : '') +
+                '<div class="tb-price">' + esc(d.price) + (d.cookTime ? ' · ' + esc(d.cookTime) : '') + '</div></div>' +
+              (d.stop ? '<span class="tb-off">Нет сегодня</span>' : '<div class="tb-qty" data-q="' + esc(d.name) + '"></div>') +
+            '</div>';
+        });
+      });
+      document.getElementById('tbSections').innerHTML = chips;
+      document.getElementById('tbMenuList').innerHTML = html;
+      document.querySelectorAll('#tbSections [data-sec]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          document.getElementById('tbs-' + b.getAttribute('data-sec')).scrollIntoView({ behavior: 'smooth' });
+        });
+      });
+      document.getElementById('tbMenuList').addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-step]');
+        if (!btn) return;
+        var name = btn.closest('[data-q]').getAttribute('data-q');
+        cart[name] = Math.max(0, (cart[name] || 0) + Number(btn.getAttribute('data-step')));
+        if (!cart[name]) delete cart[name];
+        renderCart();
+      });
+    }
+    function qtyHtml(name) {
+      var n = cart[name] || 0;
+      return n
+        ? '<button type="button" data-step="-1" aria-label="Убрать">−</button><b>' + n + '</b><button type="button" data-step="1" aria-label="Добавить">+</button>'
+        : '<button type="button" class="tb-add" data-step="1">+ Добавить</button>';
+    }
+    function cartItems() {
+      return Object.keys(cart).map(function (name) { var d = dishByName(name); return { name: name, price: priceNum(d.price), qty: cart[name] }; });
+    }
+    function renderCart() {
+      document.querySelectorAll('[data-q]').forEach(function (el) { el.innerHTML = qtyHtml(el.getAttribute('data-q')); });
+      var items = cartItems(), n = items.reduce(function (s, i) { return s + i.qty; }, 0);
+      document.getElementById('tbCart').hidden = !n;
+      document.getElementById('tbCartBtn').textContent = (PRE ? 'К брони: ' : 'Заказ: ') + n + ' · ' + money(TableService.sumItems(items)) + ' →';
+    }
+    function renderCartList() {
+      var items = cartItems();
+      document.getElementById('tbCartTitle').textContent = PRE ? 'Блюда к вашему приходу' : 'Заказ на стол ' + TABLE;
+      document.getElementById('tbCartList').innerHTML = items.map(function (i) {
+        return '<div class="tb-line"><span>' + esc(i.name) + ' × ' + i.qty + '</span><b>' + money(i.price * i.qty) + '</b></div>';
+      }).join('') + '<div class="tb-line tb-total"><span>Итого</span><b>' + money(TableService.sumItems(items)) + '</b></div>';
+      document.getElementById('tbSend').textContent = PRE ? 'Отправить к брони' : 'Отправить на кухню';
+      document.getElementById('tbSendNote').textContent = PRE
+        ? 'Кухня начнёт готовить, когда вы придёте и хостес отметит вас в зале. Оплата — по счёту, как обычно.'
+        : 'Официант подтвердит заказ. Оплата — в конце, по счёту.';
+    }
+    function sendOrder() {
+      var items = cartItems();
+      if (!items.length) return;
+      TableService.addOrder(venue.id, TABLE || '—', items, document.getElementById('tbNote').value.trim(), PRE);
+      cart = {}; document.getElementById('tbNote').value = '';
+      renderCart();
+      document.getElementById('tbCartOverlay').classList.remove('open');
+      if (PRE) {
+        toastTb('Готово. Блюда будут ждать вашего прихода.');
+      } else {
+        toastTb('Заказ ушёл на кухню. Следите в «Мой счёт».');
+        tab('bill');
+      }
+      renderState();
+    }
+
+    /* ---------------- Счёт и статусы ---------------- */
+    function renderState() {
+      if (!cfg) return;
+      var status = document.getElementById('tbStatus');
+      if (PRE) {
+        var pre = TableService.load(venue.id).orders.filter(function (o) { return o.booking && o.booking.id === PRE.id; });
+        status.innerHTML = pre.length
+          ? '<div class="tb-note ok">Выбрано заранее: ' + pre.map(function (o) {
+              return o.items.map(function (i) { return esc(i.name) + ' × ' + i.qty; }).join(', ') + ' — ' + esc(ST[o.status] || '');
+            }).join('<br>') + '</div>'
+          : '<div class="tb-note">Выберите блюда, и кухня приготовит их к вашему приходу. Можно ничего не выбирать.</div>';
+        return;
+      }
+      var bill = TableService.bill(venue.id, TABLE);
+      var calls = TableService.tableCalls(venue.id, TABLE);
+      var openCalls = calls.filter(function (c) { return !c.done; });
+      var parts = [];
+      openCalls.forEach(function (c) {
+        var mins = Math.max(0, Math.round((Date.now() - c.ts) / 60000));
+        var who = c.kind === 'bill' ? 'Счёт попросили' : 'Официанта позвали';
+        parts.push('<div class="tb-note' + (c.going ? ' ok' : '') + '">' + who + ' ' + (mins ? mins + ' мин назад' : 'только что') +
+          (c.going ? ' · официант идёт' : ' · ждём официанта') + '</div>');
+      });
+      /* Стол закрыт: показываем «спасибо» и штамп на карте гостя */
+      var closedAt = TableService.load(venue.id).closed[TABLE] || 0;
+      var myOrders = JSON.parse(sessionStorage.getItem('oryn.tb.mine') || '[]');
+      var mineClosed = TableService.load(venue.id).orders.some(function (o) { return o.table === TABLE && o.ts <= closedAt && myOrders.indexOf(o.id) !== -1; });
+      if (mineClosed && !bill.orders.length) parts.push(thanksHtml(closedAt));
+      status.innerHTML = parts.join('');
+      document.getElementById('tbAskBill').disabled = !bill.orders.length;
+      document.getElementById('tbBillCount').textContent = bill.items.length ? '(' + money(bill.total) + ')' : '';
+      bill.orders.forEach(function (o) { if (myOrders.indexOf(o.id) === -1 && o.ts > (Date.now() - 6 * 3600e3)) myOrders.push(o.id); });
+      sessionStorage.setItem('oryn.tb.mine', JSON.stringify(myOrders));
+      renderBill(bill);
+    }
+
+    function thanksHtml(closedAt) {
+      var L = venue.loyalty;
+      var html = '<div class="gx-card tb-thanks"><div class="gx-icon ok">✓</div><h1>Спасибо, что были у нас</h1>';
+      if (L) {
+        var r = TableService.addStamp(venue.id, TABLE + '@' + closedAt, L.every);
+        var s = r.stamp, inCard = s.count % L.every || (s.count ? L.every : 0);
+        html += '<p class="gx-muted">Карта гостя ' + esc(venue.name) + ': каждый ' + L.every + '-й визит — ' + esc(L.reward) + '.</p>' +
+          '<div class="tb-stamps">' + Array.from({ length: L.every }, function (_, i) {
+            return '<span class="' + (i < inCard ? 'on' : '') + '">' + (i === L.every - 1 ? '🎁' : '✦') + '</span>';
+          }).join('') + '</div>' +
+          (s.rewards ? '<p class="tb-reward">Подарок ждёт вас: ' + esc(L.reward) + '. Покажите карту в «Мои брони» официанту.</p>'
+                     : '<p class="gx-muted">До подарка ' + (L.every - inCard) + ' ' + visitWord(L.every - inCard) + '.</p>');
+      }
+      html += '<div class="done-actions">' +
+        '<a class="btn btn-ghost" href="' + siteUrl('review', { id: venue.id }) + '">Оценить вечер</a>' +
+        '<a class="btn btn-ghost" href="' + siteUrl('venue', { id: venue.id }) + '#hallBand">Забронировать снова</a></div></div>';
+      return html;
+    }
+    function visitWord(n) { var m10 = n % 10, m100 = n % 100; return m10 === 1 && m100 !== 11 ? 'визит' : (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? 'визита' : 'визитов'); }
+
+    function renderBill(bill) {
+      var host = document.getElementById('tbBill');
+      if (!bill.orders.length) {
+        host.innerHTML = '<div class="tb-note">Пока ничего не заказано. Выберите блюда во вкладке «Меню».</div>';
+        return;
+      }
+      host.innerHTML = bill.orders.map(function (o) {
+        return '<div class="tb-order"><div class="tb-order-head"><span>Заказ в ' + TableService.clock(o.ts) + '</span><b class="st-' + o.status + '">' + esc(ST[o.status]) + '</b></div>' +
+          o.items.map(function (i) { return '<div class="tb-line"><span>' + esc(i.name) + ' × ' + i.qty + '</span><b>' + money(i.price * i.qty) + '</b></div>'; }).join('') +
+          (o.note ? '<div class="tb-small gx-muted">' + esc(o.note) + '</div>' : '') + '</div>';
+      }).join('') +
+      '<div class="tb-line tb-total"><span>Итого по столу</span><b>' + money(bill.total) + '</b></div>' +
+      '<button type="button" class="btn" id="tbBillBtn">Попросить счёт</button>';
+      document.getElementById('tbBillBtn').addEventListener('click', openPay);
+    }
+
+    /* Окно «Попросить счёт»: способ оплаты, чаевые, как делим */
+    var split = { mode: 'all', people: 2, picked: {} };
+    var payWay = null;
+    function openPay() {
+      var bill = TableService.bill(venue.id, TABLE);
+      if (!bill.orders.length) return;
+      payWay = payWay || cfg.pay[0];
+      drawPay(bill);
+      openOverlay('tbPayOverlay');
+    }
+    function drawPay(bill) {
+      var base = bill.total;
+      var mine = split.mode === 'even' ? Math.ceil(base / split.people)
+               : split.mode === 'items' ? bill.items.reduce(function (s, i) { return s + (split.picked[i.name] || 0) * i.price; }, 0)
+               : base;
+      var tip = Math.round(mine * tipPct / 100);
+      var body = document.getElementById('tbPayBody');
+      body.innerHTML =
+        '<h2>Счёт, стол ' + esc(TABLE) + '</h2>' +
+        '<div class="block-label">Как делим</div>' +
+        '<div class="tb-chips">' +
+          '<button type="button" class="qd' + (split.mode === 'all' ? ' on' : '') + '" data-split="all">Один счёт</button>' +
+          '<button type="button" class="qd' + (split.mode === 'even' ? ' on' : '') + '" data-split="even">Поровну</button>' +
+          '<button type="button" class="qd' + (split.mode === 'items' ? ' on' : '') + '" data-split="items">Каждый за своё</button>' +
+        '</div>' +
+        (split.mode === 'even' ? '<div class="tb-people">Нас <button type="button" data-people="-1">−</button><b>' + split.people + '</b><button type="button" data-people="1">+</button> · с каждого ' + money(Math.ceil(base / split.people)) + '</div>' : '') +
+        (split.mode === 'items' ? '<p class="gx-muted tb-small">Отметьте, что ели вы. Остальные попросят свой счёт со своего телефона.</p>' +
+          bill.items.map(function (i) {
+            var n = split.picked[i.name] || 0;
+            return '<div class="tb-line tb-pick"><span>' + esc(i.name) + ' <small>(' + i.qty + ' шт.)</small></span>' +
+              '<span class="tb-qty" data-pick="' + esc(i.name) + '"><button type="button" data-pstep="-1">−</button><b>' + n + '</b><button type="button" data-pstep="1">+</button></span></div>';
+          }).join('') : '') +
+        '<div class="block-label">Чаевые официанту</div>' +
+        '<div class="tb-chips">' + cfg.tips.map(function (p) {
+          return '<button type="button" class="qd' + (p === tipPct ? ' on' : '') + '" data-tip="' + p + '">' + (p ? p + '%' : 'Без чаевых') + '</button>';
+        }).join('') + '</div>' +
+        '<div class="block-label">Как платите</div>' +
+        '<div class="tb-chips">' + cfg.pay.map(function (p) {
+          return '<button type="button" class="qd' + (p === payWay ? ' on' : '') + '" data-pay="' + p + '">' + PAY[p] + '</button>';
+        }).join('') + '</div>' +
+        '<div class="tb-line"><span>' + (split.mode === 'all' ? 'Счёт' : 'Ваша часть') + '</span><b>' + money(mine) + '</b></div>' +
+        (tip ? '<div class="tb-line"><span>Чаевые ' + tipPct + '%</span><b>' + money(tip) + '</b></div>' : '') +
+        '<div class="tb-line tb-total"><span>К оплате</span><b>' + money(mine + tip) + '</b></div>' +
+        '<button type="button" class="btn btn-coral" id="tbPaySend"' + (mine ? '' : ' disabled') + '>Позвать официанта со счётом</button>' +
+        '<p class="gx-muted tb-small">' + (payWay === 'kaspi' ? 'Официант принесёт Kaspi QR — оплатите в приложении Kaspi.kz.' : payWay === 'card' ? 'Официант принесёт терминал.' : 'Официант принесёт счёт и сдачу.') + ' Чаевые — по желанию.</p>';
+
+      body.querySelectorAll('[data-split]').forEach(function (b) { b.onclick = function () { split.mode = b.getAttribute('data-split'); drawPay(bill); }; });
+      body.querySelectorAll('[data-people]').forEach(function (b) { b.onclick = function () { split.people = Math.min(20, Math.max(2, split.people + Number(b.getAttribute('data-people')))); drawPay(bill); }; });
+      body.querySelectorAll('[data-tip]').forEach(function (b) { b.onclick = function () { tipPct = Number(b.getAttribute('data-tip')); drawPay(bill); }; });
+      body.querySelectorAll('[data-pay]').forEach(function (b) { b.onclick = function () { payWay = b.getAttribute('data-pay'); drawPay(bill); }; });
+      body.querySelectorAll('[data-pstep]').forEach(function (b) {
+        b.onclick = function () {
+          var name = b.closest('[data-pick]').getAttribute('data-pick');
+          var max = bill.items.filter(function (i) { return i.name === name; })[0].qty;
+          split.picked[name] = Math.min(max, Math.max(0, (split.picked[name] || 0) + Number(b.getAttribute('data-pstep'))));
+          drawPay(bill);
+        };
+      });
+      document.getElementById('tbPaySend').onclick = function () {
+        var splitText = split.mode === 'even' ? 'поровну на ' + split.people
+                      : split.mode === 'items' ? 'каждый за своё, эта часть: ' + bill.items.filter(function (i) { return split.picked[i.name]; })
+                          .map(function (i) { return i.name + ' × ' + split.picked[i.name]; }).join(', ')
+                      : 'один счёт';
+        TableService.addCall(venue.id, TABLE, 'bill', { pay: payWay, tipPct: tipPct, tip: tip, amount: mine, split: splitText, multi: split.mode === 'items' });
+        document.getElementById('tbPayOverlay').classList.remove('open');
+        toastTb('Официант несёт счёт: ' + money(mine + tip) + ', ' + PAY[payWay] + '.');
+        renderState();
+      };
+    }
+  </script>
+</body>
+</html>

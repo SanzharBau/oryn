@@ -546,6 +546,7 @@ function renderLocalNav(venue, page) {
         '<a href="' + pageUrl('venue', id) + '">Обзор</a>' +
         '<a href="' + pageUrl('menu', id) + '"' + (page === 'menu' ? ' class="current"' : '') + '>Меню</a>' +
         (venue.banquet ? '<a href="' + pageUrl('banquet', id) + '"' + (page === 'banquet' ? ' class="current"' : '') + '>Банкеты</a>' : '') +
+        (venue.gift ? '<a href="' + pageUrl('gift', id) + '">Сертификаты</a>' : '') +
       '</nav>';
 
   host.className = 'local-nav';
@@ -1001,7 +1002,7 @@ var GuestDevice = (function () {
       write('oryn.my', list.slice(-30));
     },
     forgetAll: function () {
-      try { localStorage.removeItem('oryn.me'); localStorage.removeItem('oryn.my'); } catch (e) {}
+      try { localStorage.removeItem('oryn.me'); localStorage.removeItem('oryn.my'); localStorage.removeItem('oryn.stamps'); } catch (e) {}
     }
   };
 })();
@@ -1184,6 +1185,7 @@ function createBookingModal(venue) {
           '<button type="button" class="btn btn-ghost" id="bookingShare">Позвать друзей</button>' +
           '<a class="btn btn-ghost" id="bookingRoute" target="_blank" rel="noopener">Как добраться</a>' +
         '</div>' +
+        '<a class="btn btn-ghost done-pre" id="bookingPre" hidden>Выбрать блюда к приходу</a>' +
         '<a class="link-more done-my" href="my.html">Все мои брони</a>' +
         '<button class="btn btn-ghost" id="bookingDoneBtn">Готово</button>' +
       '</div>' +
@@ -1544,6 +1546,11 @@ function showBookingDone(venue, booking, silent) {
   route.parentNode.classList.toggle('one', !map || booking.status === 'waitlist');
   document.querySelector('#bookingDone .done-my').style.display = silent ? 'none' : '';
 
+  /* Блюда к приходу (как предзаказ к брони у Saby Presto): кухня начнёт, когда гость в зале */
+  var pre = document.getElementById('bookingPre');
+  pre.hidden = !(venue.dineIn && venue.dineIn.preorder) || silent || booking.status === 'waitlist';
+  if (!pre.hidden) pre.href = preorderDishesUrl(venue, booking);
+
   document.getElementById('bookingForm').style.display = 'none';
   document.getElementById('bookingDone').style.display = '';
 
@@ -1551,6 +1558,11 @@ function showBookingDone(venue, booking, silent) {
   if (!silent && typeof window.onBookingCreated === 'function') window.onBookingCreated(booking);
 }
 
+
+/* Страница стола в режиме «блюда к брони» */
+function preorderDishesUrl(venue, b) {
+  return siteUrl('table', { id: venue.id, t: b.tableId || '', b: b.id, d: b.date, tm: b.time });
+}
 
 /* Ссылка data:text/calendar с одной бронью. Длительность визита — 2 часа. */
 function icsLink(venue, b) {

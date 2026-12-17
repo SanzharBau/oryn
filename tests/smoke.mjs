@@ -73,7 +73,8 @@ const open = async (p, url) => { await p.goto(BASE + url); await p.waitForTimeou
 console.log('Страницы открываются без ошибок');
 const PAGES = ['index.html', 'venue.html?id=circus', 'venue.html?id=doner', 'menu.html?id=circus', 'menu.html?id=doner', 'events.html',
   'group.html', 'partners.html', 'privacy.html', 'my.html', 'banquet.html?id=circus', 'hostess.html?id=circus', 'guests.html?id=circus',
-  'owner.html?id=circus', 'kitchen.html?id=circus', 'reports.html?id=circus', 'booking.html?id=circus&b=nope'];
+  'owner.html?id=circus', 'kitchen.html?id=circus', 'reports.html?id=circus', 'booking.html?id=circus&b=nope',
+  'table.html?id=circus&t=Д5', 'waiter.html?id=circus', 'gift.html?id=circus'];
 for (const url of PAGES) await check(url, async () => {
   const p = await page(); await open(p, url);
   assert(!p.errors.length, p.errors[0]);
@@ -156,6 +157,60 @@ await check('казахский язык: страница «Мои брони»
   const p = await page(); await open(p, 'my.html?lang=kz');
   assert((await p.textContent('body')).includes('Менің брондарым'), 'нет перевода');
   await open(p, 'index.html?lang=ru');
+  await p.context().close();
+});
+
+console.log('Стол по QR, официант, сертификаты');
+await check('стол: заказ → официант принял → счёт поровну с чаевыми → стол закрыт → штамп', async () => {
+  const p = await page(); await open(p, 'table.html?id=circus&t=Д5');
+  await p.click('.tb-dish:not(.stopped) .tb-add >> nth=0');
+  await p.click('.tb-dish:not(.stopped) .tb-add >> nth=0');
+  await p.click('#tbCartBtn'); await p.fill('#tbNote', 'соус отдельно'); await p.click('#tbSend');
+  await p.waitForSelector('#tbBill:not([hidden]) .tb-order');
+  const w = await p.context().newPage(); w.errors = []; w.on('pageerror', (e) => w.errors.push(e.message));
+  await w.goto(BASE + 'waiter.html?id=circus'); await w.waitForTimeout(500);
+  assert((await w.textContent('#wtOrders')).includes('соус отдельно'), 'официант не видит заказ');
+  await w.click('[data-to="cooking"]'); await w.click('[data-to="served"]');
+  await p.waitForTimeout(300); await p.reload(); await p.waitForTimeout(500);
+  await p.click('[data-tab="bill"]');
+  const billTxt = await p.textContent('#tbBill'); assert(billTxt.includes('Подано'), 'гость не видит «Подано»: ' + billTxt.slice(0, 160));
+  await p.click('#tbAskBill'); await p.click('[data-split="even"]'); await p.click('[data-tip="10"]'); await p.click('#tbPaySend');
+  await w.waitForTimeout(300); await w.reload(); await w.waitForTimeout(400);
+  const call = await w.textContent('#wtCalls');
+  assert(call.includes('Просят счёт') && call.includes('поровну на 2'), 'нет вызова со счётом: ' + call.slice(0, 80));
+  await w.click('[data-close-table="Д5"]'); await w.click('[data-close-table="Д5"]');
+  await p.waitForTimeout(300); await p.reload(); await p.waitForSelector('.tb-thanks');
+  assert((await p.$$('.tb-stamps span.on')).length === 1, 'штамп не поставлен');
+  assert(!p.errors.length && !w.errors.length, (p.errors[0] || w.errors[0]));
+  await p.context().close();
+});
+
+await check('блюда к брони: ждут гостя, «Гость пришёл» отправляет на кухню', async () => {
+  const p = await page(); await open(p, 'table.html?id=circus&t=К1&b=bk1&d=2099-01-01&tm=19:30');
+  assert(await p.isHidden('#tbActions'), 'кнопки вызова видны в режиме брони');
+  await p.click('.tb-add >> nth=0'); await p.click('#tbCartBtn'); await p.click('#tbSend');
+  await p.waitForSelector('.tb-note.ok');
+  await open(p, 'waiter.html?id=circus');
+  assert((await p.textContent('#wtPre')).includes('19:30'), 'нет блюд к брони');
+  await p.click('#wtPre [data-to="new"]');
+  assert((await p.textContent('#wtOrders')).includes('К1'), 'не ушло на кухню');
+  await p.context().close();
+});
+
+await check('сертификат: оформить → оплата пришла → списать часть', async () => {
+  const p = await page(); await open(p, 'gift.html?id=circus');
+  await p.click('#gfAmounts [data-a="20000"]'); await p.fill('#gfTo', 'Айгерим');
+  await p.type('#gfPhone', '87012345678'); await p.check('#gfConsent'); await p.click('#gfBuy');
+  await p.waitForSelector('.gf-card .gf-bottom');
+  const code = (await p.textContent('.gf-bottom span')).trim();
+  assert(/^OR-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code), 'код ' + code);
+  assert((await p.textContent('#gfRoot')).includes('Ждёт оплаты'), 'статус');
+  await open(p, 'waiter.html?id=circus'); await p.click('#wtGiftBtn');
+  await p.fill('#wtCode', code.toLowerCase().replace(/-/g, '')); await p.click('#wtCheck');
+  await p.click('#wtGiftRes [data-paid]');
+  await p.fill('#wtGiftRes .wt-sum', '7500'); await p.click('#wtGiftRes [data-redeem]');
+  assert((await p.textContent('#wtGiftRes')).includes('12 500'), 'остаток после списания');
+  assert(!p.errors.length, p.errors[0]);
   await p.context().close();
 });
 

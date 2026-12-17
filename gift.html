@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <title>Подарочный сертификат — Orын</title>
+  <link rel="preload" href="fonts/jost-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="fonts/fonts.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="gx-body">
+  <!-- ==========================================================================
+       ПОДАРОЧНЫЙ СЕРТИФИКАТ
+       --------------------------------------------------------------------------
+       gift.html?id=circus          — купить: сумма, оформление, кому, пожелание
+       gift.html?id=circus&c=КОД    — сам сертификат: его открывает получатель
+       Оплата как у депозита: администратор выставляет счёт Kaspi на номер
+       покупателя и на экране официанта жмёт «Оплата пришла».
+       Списывает официант на waiter.html по коду; остаток сохраняется.
+       ========================================================================== -->
+  <main class="gx gf">
+    <div class="gx-brand"><b>Подарочный сертификат</b><span id="gfVenue"></span></div>
+    <div id="gfRoot"></div>
+    <p class="gx-foot">Через <a href="index.html">Orын</a> · деньги идут напрямую заведению</p>
+  </main>
+
+  <script src="venues.js"></script>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+  <script src="table-store.js"></script>
+  <script>
+    applyTheme(platform.theme);
+    var venue = getVenue();
+    var cfg = venue.gift;
+    var root = document.getElementById('gfRoot');
+    var money = TableService.money;
+    var DESIGNS = { classic: 'Классика', birthday: 'С днём рождения', love: 'Для двоих', thanks: 'Спасибо' };
+    document.getElementById('gfVenue').textContent = venue.name;
+    var code = new URLSearchParams(location.search).get('c');
+
+    if (!cfg) {
+      root.innerHTML = '<div class="gx-card"><h1>Сертификатов пока нет</h1><p class="gx-muted">Это заведение ещё не продаёт сертификаты через сайт.</p>' +
+        '<a class="btn" href="' + siteUrl('venue', { id: venue.id }) + '">На страницу заведения</a></div>';
+    } else if (code) showGift(code);
+    else form();
+
+    function cardHtml(g) {
+      return '<div class="gf-card gf-' + esc(g.design) + '">' +
+          '<div class="gf-top"><span>' + esc(venue.name) + '</span><span>' + esc(DESIGNS[g.design] || '') + '</span></div>' +
+          '<div class="gf-sum">' + money(g.amount) + '</div>' +
+          (g.to ? '<div class="gf-to">Для: ' + esc(g.to) + '</div>' : '') +
+          (g.message ? '<div class="gf-msg">«' + esc(g.message) + '»</div>' : '') +
+          (g.from ? '<div class="gf-from">От: ' + esc(g.from) + '</div>' : '') +
+          '<div class="gf-bottom"><span>' + (g.code ? esc(g.code) : 'OR-••••-••••') + '</span><span>до ' + esc(g.validUntil ? prettyDate(g.validUntil) : '…') + '</span></div>' +
+        '</div>';
+    }
+
+    function form() {
+      var state = { amount: cfg.amounts[1] || cfg.amounts[0], design: 'classic', to: '', from: '', message: '' };
+      root.innerHTML =
+        '<div id="gfPreview"></div>' +
+        '<div class="gx-card gf-form">' +
+          '<div class="block-label">Сумма</div>' +
+          '<div class="tb-chips" id="gfAmounts">' + cfg.amounts.map(function (a) { return '<button type="button" class="qd" data-a="' + a + '">' + money(a) + '</button>'; }).join('') + '</div>' +
+          '<div class="field"><label for="gfOwn">Или своя сумма, ₸</label><input id="gfOwn" type="number" inputmode="numeric" min="' + cfg.min + '" max="' + cfg.max + '" placeholder="от ' + money(cfg.min) + '"></div>' +
+          '<div class="block-label">Оформление</div>' +
+          '<div class="tb-chips" id="gfDesigns">' + Object.keys(DESIGNS).map(function (d) { return '<button type="button" class="qd" data-d="' + d + '">' + DESIGNS[d] + '</button>'; }).join('') + '</div>' +
+          '<div class="field"><label for="gfTo">Кому</label><input id="gfTo" maxlength="40" placeholder="Айгерим"></div>' +
+          '<div class="field"><label for="gfMsg">Пожелание</label><input id="gfMsg" maxlength="120" placeholder="С днём рождения! Ужин за мной"></div>' +
+          '<div class="field"><label for="gfFrom">От кого</label><input id="gfFrom" maxlength="40" placeholder="Санжар"></div>' +
+          '<div class="field"><label for="gfPhone">Ваш телефон — на него придёт счёт Kaspi</label><input id="gfPhone" type="tel" placeholder="+7 7__ ___ __ __"></div>' +
+          '<label class="gf-consent"><input type="checkbox" id="gfConsent"> Согласен на обработку номера для оплаты (<a href="privacy.html" target="_blank">как храним</a>)</label>' +
+          '<div class="form-error" id="gfErr"></div>' +
+          '<button type="button" class="btn btn-coral" id="gfBuy">Оформить сертификат</button>' +
+          '<p class="gx-muted tb-small">Действует ' + cfg.validMonths + ' мес. Можно потратить частями: остаток сохраняется. Обмену на деньги не подлежит.</p>' +
+        '</div>';
+      if (typeof attachPhoneMask === 'function') attachPhoneMask(document.getElementById('gfPhone'));
+      function draw() {
+        var until = new Date(); until.setMonth(until.getMonth() + cfg.validMonths);
+        document.getElementById('gfPreview').innerHTML = cardHtml(Object.assign({}, state, { validUntil: until.toISOString().slice(0, 10) }));
+        document.querySelectorAll('#gfAmounts [data-a]').forEach(function (b) { b.classList.toggle('on', Number(b.dataset.a) === state.amount); });
+        document.querySelectorAll('#gfDesigns [data-d]').forEach(function (b) { b.classList.toggle('on', b.dataset.d === state.design); });
+      }
+      document.getElementById('gfAmounts').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-a]'); if (!b) return;
+        state.amount = Number(b.dataset.a); document.getElementById('gfOwn').value = ''; draw();
+      });
+      document.getElementById('gfDesigns').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-d]'); if (!b) return; state.design = b.dataset.d; draw();
+      });
+      document.getElementById('gfOwn').addEventListener('input', function (e) { var v = Number(e.target.value); if (v) { state.amount = v; draw(); } });
+      ['gfTo', 'gfMsg', 'gfFrom'].forEach(function (id) {
+        document.getElementById(id).addEventListener('input', function (e) {
+          state[{ gfTo: 'to', gfMsg: 'message', gfFrom: 'from' }[id]] = e.target.value.trim(); draw();
+        });
+      });
+      document.getElementById('gfBuy').addEventListener('click', function () {
+        var err = document.getElementById('gfErr'), phone = document.getElementById('gfPhone').value;
+        if (state.amount < cfg.min || state.amount > cfg.max) { err.textContent = 'Сумма от ' + money(cfg.min) + ' до ' + money(cfg.max) + '.'; return; }
+        if (onlyDigits(phone).length < 11) { err.textContent = 'Укажите телефон: на него придёт счёт Kaspi.'; return; }
+        if (!document.getElementById('gfConsent').checked) { err.textContent = 'Нужно согласие на обработку номера.'; return; }
+        var g = TableService.createGift(venue.id, Object.assign({}, state, { buyerPhone: phone, validMonths: cfg.validMonths }));
+        history.replaceState(null, '', siteUrl('gift', { id: venue.id, c: g.code }));
+        showGift(g.code, true);
+      });
+      draw();
+    }
+
+    function showGift(c, fresh) {
+      var g = TableService.getGift(venue.id, c);
+      if (!g) {
+        root.innerHTML = '<div class="gx-card"><h1>Сертификат не найден</h1><p class="gx-muted">Проверьте ссылку или назовите код официанту: он проверит его на месте.</p>' +
+          '<a class="btn" href="' + siteUrl('gift', { id: venue.id }) + '">Купить сертификат</a></div>';
+        return;
+      }
+      var link = siteUrl('gift', { id: venue.id, c: g.code });
+      var shareText = (g.to ? g.to + ', ' : '') + 'вам подарочный сертификат в ' + venue.name + ' на ' + money(g.amount) + '. ' +
+        (g.message ? g.message + ' ' : '') + link;
+      var expired = g.validUntil < todayISO();
+      var status = g.status === 'unpaid'
+        ? '<div class="tb-note">Ждёт оплаты. Администратор пришлёт счёт Kaspi на ваш номер, после оплаты сертификат станет активным. Ссылка на эту страницу сохранится.</div>'
+        : g.status === 'used' ? '<div class="tb-note">Сертификат использован полностью.</div>'
+        : expired ? '<div class="tb-note">Срок действия истёк.</div>'
+        : '<div class="tb-note ok">Действует. Остаток ' + money(g.balance) + '. Покажите код официанту при оплате счёта.</div>';
+      root.innerHTML = cardHtml(g) + status +
+        '<div class="gx-card">' +
+          (fresh ? '<h1>Сертификат оформлен</h1>' : '') +
+          '<a class="btn btn-wa" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(shareText) + '">Отправить в WhatsApp</a>' +
+          '<div class="done-actions">' +
+            '<button type="button" class="btn btn-ghost" id="gfPrint">Распечатать</button>' +
+            '<a class="btn btn-ghost" href="' + siteUrl('venue', { id: venue.id }) + '#hallBand">Забронировать стол</a>' +
+          '</div>' +
+        '</div>';
+      document.getElementById('gfPrint').addEventListener('click', function () { window.print(); });
+    }
+    TableService.onChange(function () { if (code || new URLSearchParams(location.search).get('c')) showGift(new URLSearchParams(location.search).get('c')); });
+  </script>
+</body>
+</html>
