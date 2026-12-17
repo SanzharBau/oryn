@@ -146,6 +146,7 @@ await check('сбой базы: заявка не теряется, есть Wha
     OrynStore.create = () => Promise.reject(new Error('network'));
     openBooking(null);
   });
+  await p.click('.qd >> nth=1');   // завтра: поздно вечером все сегодняшние слоты уже прошли
   await p.fill('#bkName', 'Айгерим'); await p.fill('#bkPhone', '+7 701 234 56 78'); await p.check('#bkConsent'); await p.waitForTimeout(1700);
   await p.click('#bookingSubmit'); await p.waitForSelector('#bookingFallback a');
   const links = await p.$$eval('#bookingFallback a', (a) => a.map((x) => x.href));
