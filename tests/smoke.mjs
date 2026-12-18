@@ -102,6 +102,11 @@ await check('widget.js на чужом сайте: плавающая кнопк
   assert(href.startsWith(BASE + 'venue.html?id=circus&src=widget'), 'ссылка кнопки: ' + href);
   assert((await p.textContent('#oryn-book-btn')) === 'Бронь стола', 'свой текст');
   assert((await p.getAttribute('#mine', 'href')) === href, 'своя кнопка заведения');
+  const before = p.url();
+  const [tab] = await Promise.all([p.context().waitForEvent('page'), p.click('#oryn-book-btn')]);
+  await p.waitForTimeout(300);
+  assert(p.url() === before, 'сайт заведения ушёл со своей страницы');
+  assert(tab.url().includes('venue.html?id=circus&src=widget'), 'новая вкладка: ' + tab.url());
   await p.context().close();
 });
 await check('отчёт: код кнопки для сайта и предпросмотр', async () => {
