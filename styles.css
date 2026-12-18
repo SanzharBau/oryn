@@ -3980,3 +3980,47 @@ body.has-cart .action-bar { display: none; }
 /* Узкие телефоны (320 px): строка с часами не распирает шапку */
 .nav-msg { min-width: 0; }
 @media (max-width: 360px) { .nav-banner { letter-spacing: 0.12em; } }
+
+/* ============================================================================
+   РЕДАКТОР МЕНЮ (menu-edit.html)
+   ============================================================================ */
+.me { max-width: 860px; margin: 0 auto; padding: 18px var(--gut) 150px; }
+.me-intro { margin: 0 0 18px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.me-sec { margin: 0 0 26px; border: 1px solid var(--border); background: #fff; }
+.me-sec-head { display: flex; gap: 10px; align-items: center; padding: 12px; background: var(--sand); border-bottom: 1px solid var(--border); }
+.me-sec-name { flex: 1; min-width: 0; height: 46px; padding: 0 12px; border: 1px solid var(--border); background: #fff; font: inherit; font-family: var(--serif); font-size: 20px; color: var(--red); }
+.me-mv { display: flex; gap: 6px; flex-shrink: 0; }
+.me-ic { min-width: 44px; height: 44px; padding: 0 10px; border: 1px solid var(--border); background: #fff; color: var(--red); font: inherit; font-size: 16px; cursor: pointer; }
+.me-ic:disabled { opacity: 0.35; cursor: default; }
+.me-ic.bad { color: #B0322B; }
+.me-ic.sure { background: #B0322B; border-color: #B0322B; color: #fff; font-size: 13px; }
+.me-dish { padding: 12px; border-bottom: 1px solid var(--border); }
+.me-dish.stop { background: #FBF3F2; }
+.me-dish.stop .me-name { text-decoration: line-through; color: var(--muted); }
+.me-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.me-row-btns { justify-content: space-between; margin-top: 8px; }
+.me-name { flex: 1 1 220px; min-width: 0; height: 48px; padding: 0 12px; border: 1px solid var(--border); font: inherit; font-size: 16px; }
+.me-price { flex: 0 0 120px; width: 120px; height: 48px; padding: 0 12px; border: 1px solid var(--border); font: inherit; font-size: 16px; }
+.me-stop { display: flex; gap: 8px; align-items: center; min-height: 44px; font-size: 14px; color: var(--text); cursor: pointer; }
+.me-stop input { width: 22px; height: 22px; }
+.me-link { padding: 10px 0; border: 0; background: none; color: var(--red); font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; }
+.me-more { display: grid; gap: 12px; margin-top: 10px; padding: 12px; background: var(--sand); }
+.me-lbl { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+.me-lbl > input[type="text"] { height: 46px; padding: 0 12px; border: 1px solid var(--border); background: #fff; font: inherit; font-size: 16px; color: var(--text); }
+.me-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.me-chip { display: inline-flex; gap: 6px; align-items: center; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); background: #fff; color: var(--text); font-size: 14px; cursor: pointer; }
+.me-chip.on { border-color: var(--red); background: #E9EEF3; color: var(--red); }
+.me-chip input { width: 18px; height: 18px; }
+.me-known { width: max-content; margin-top: 2px; }
+.me-hint { font-size: 13px; color: var(--muted); line-height: 1.4; }
+.me-newdish { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px; background: #FAF8F5; }
+.me-nd-name { flex: 1 1 200px; min-width: 0; height: 46px; padding: 0 12px; border: 1px dashed var(--border); font: inherit; font-size: 16px; }
+.me-nd-price { flex: 0 0 120px; width: 120px; height: 46px; padding: 0 12px; border: 1px dashed var(--border); font: inherit; font-size: 16px; }
+.me-add-section { display: flex; flex-wrap: wrap; gap: 10px; }
+.me-add-section input { flex: 1 1 220px; min-width: 0; height: 48px; padding: 0 12px; border: 1px dashed var(--border); font: inherit; font-size: 16px; }
+.me-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px var(--gut) calc(12px + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid var(--border); box-shadow: 0 -6px 18px rgba(12, 30, 48, 0.08); }
+.me-bar-msg { flex: 1 1 180px; font-size: 14px; color: var(--muted); }
+.me-bar-msg.warn { color: #8A5300; }
+.me-bar-msg.bad { color: #B0322B; }
+.me-bar-msg.ok { color: #11694C; }
+@media (max-width: 420px) { .me-price { flex: 1 1 100px; } .me-bar .btn { flex: 1 1 140px; } }

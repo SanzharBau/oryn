@@ -82,7 +82,7 @@ console.log('Страницы открываются без ошибок');
 const PAGES = ['index.html', 'venue.html?id=circus', 'venue.html?id=doner', 'menu.html?id=circus', 'menu.html?id=doner', 'events.html',
   'group.html', 'partners.html', 'privacy.html', 'my.html', 'banquet.html?id=circus', 'hostess.html?id=circus', 'guests.html?id=circus',
   'owner.html?id=circus', 'kitchen.html?id=circus', 'reports.html?id=circus', 'booking.html?id=circus&b=nope',
-  'table.html?id=circus&t=Д5', 'waiter.html?id=circus', 'gift.html?id=circus'];
+  'table.html?id=circus&t=Д5', 'waiter.html?id=circus', 'gift.html?id=circus', 'menu-edit.html?id=circus'];
 for (const url of PAGES) await check(url, async () => {
   const p = await page(); await open(p, url);
   assert(!p.errors.length, p.errors[0]);
@@ -413,7 +413,7 @@ function fakeTableDb() {
     const req = r.request(), u = req.url();
     const json = (x, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(x) });
     if (u.includes('/auth/v1/token')) return json({ access_token: 'a', refresh_token: 'b', expires_in: 3600, user: { email: 'x@y.z' } });
-    if (u.includes('/rest/v1/staff')) return json([{ role: 'hostess' }]);
+    if (u.includes('/rest/v1/staff')) return json([{ role: db.role || 'hostess' }]);
     const fn = (u.match(/\/rest\/v1\/rpc\/(\w+)/) || [])[1];
     if (!fn) return json([]);
     const body = req.postData() ? JSON.parse(req.postData()) : {};
@@ -437,7 +437,12 @@ function fakeTableDb() {
     if (fn === 'table_guest_get') {
       return json({ closed: db.closed[body.p_table] || 0, orders: db.orders.filter((o) => o.table === body.p_table), calls: db.calls.filter((c) => c.table === body.p_table) });
     }
+    if (fn === 'venue_menu_get') return json(db.menu || null);
+    if (fn === 'preorder_settings_get') return json({});
+    if (fn === 'preorder_slots') return json([]);
     if (!staffCall) return r.fulfill({ status: 401, contentType: 'application/json', body: '{"message":"forbidden"}' });
+    if (fn === 'venue_menu_put') { db.menuPuts = (db.menuPuts || 0) + 1; db.menu = body.p; return json({ dishes: 1 }); }
+    if (fn === 'venue_menu_reset') { db.menu = null; return json(null); }
     if (fn === 'table_staff_list') return json({ orders: db.orders, calls: db.calls, closed: db.closed });
     if (fn === 'table_staff_put') {
       const q = body.p;
@@ -518,6 +523,75 @@ await check('рабочий режим: сервер отказал — гост
   assert((await g.textContent('#tbBill')).includes('Пока ничего не заказано'), 'отклонённый заказ в счёте');
   const own = g.errors.filter((e) => !/status of 400/.test(e));   // 400 — отказ поддельной базы, так и задумано
   assert(!own.length, own[0]); await g.context().close();
+});
+
+
+console.log('Редактор меню');
+await check('демо: цена, стоп, новое блюдо → видно гостю на меню и на столе → «вернуть как было»', async () => {
+  const p = await page(); await open(p, 'menu-edit.html?id=circus');
+  assert(await p.isDisabled('#meSave'), 'кнопка «Сохранить» активна без правок');
+  const first = await p.inputValue('.me-dish .me-name');
+  await p.fill('.me-dish >> nth=0 >> .me-price', '7777');
+  await p.check('.me-dish >> nth=1 >> [data-f="stop"]');
+  await p.fill('.me-sec >> nth=0 >> .me-nd-name', 'Тест-блюдо'); await p.fill('.me-sec >> nth=0 >> .me-nd-price', '1234');
+  await p.click('.me-sec >> nth=0 >> [data-act="dish-add"]');
+  assert(await p.isEnabled('#meSave'), 'кнопка «Сохранить» не включилась');
+  await p.click('#meSave'); await p.waitForFunction(() => document.getElementById('meMsg').textContent.includes('Сохранено'));
+  await open(p, 'menu.html?id=circus');
+  const t = await p.textContent('#menuRoot');
+  assert(t.includes('Тест-блюдо') && t.includes('1 234 ₸'), 'нового блюда нет на меню');
+  assert(t.includes('7 777 ₸'), 'новая цена не видна');
+  assert(await p.isVisible('.card.stopped'), 'стоп не виден');
+  await open(p, 'table.html?id=circus&t=Д5');
+  assert((await p.textContent('body')).includes('Тест-блюдо'), 'нового блюда нет на столе');
+  await open(p, 'menu-edit.html?id=circus');
+  assert((await p.inputValue('.me-dish >> nth=0 >> .me-name')) === first, 'порядок блюд потерялся');
+  await p.click('#meReset'); await p.click('#meReset');
+  await p.waitForFunction(() => document.getElementById('meMsg').textContent.includes('возвращено'));
+  await open(p, 'menu.html?id=circus');
+  assert(!(await p.textContent('#menuRoot')).includes('Тест-блюдо'), 'после «вернуть» блюдо осталось');
+  assert(!p.errors.length, p.errors[0]); await p.context().close();
+});
+await check('редактор: повтор названия и пустая цена не сохраняются, удаление просит подтверждения', async () => {
+  const p = await page(); await open(p, 'menu-edit.html?id=circus');
+  const n0 = (await p.$$('.me-dish')).length;
+  const nm = await p.inputValue('.me-dish >> nth=0 >> .me-name');
+  await p.fill('.me-dish >> nth=1 >> .me-name', nm); await p.click('#meSave');
+  assert((await p.textContent('#meMsg')).includes('повторяется'), 'нет отказа по повтору: ' + await p.textContent('#meMsg'));
+  await p.fill('.me-dish >> nth=1 >> .me-name', 'Другое блюдо'); await p.fill('.me-dish >> nth=1 >> .me-price', ''); await p.click('#meSave');
+  assert((await p.textContent('#meMsg')).includes('не указана цена'), 'нет отказа по цене');
+  await p.click('.me-dish >> nth=2 >> [data-act="dish-del"]');
+  assert((await p.$$('.me-dish')).length === n0, 'блюдо удалилось без подтверждения');
+  await p.click('.me-dish >> nth=2 >> [data-act="dish-del"]');
+  assert((await p.$$('.me-dish')).length === n0 - 1, 'блюдо не удалилось после подтверждения');
+  assert(!p.errors.length, p.errors[0]); await p.context().close();
+});
+await check('рабочий режим: менеджер сохраняет меню в базу, гость без входа видит новое меню', async () => {
+  const db = fakeTableDb(); db.role = 'manager'; const m = await liveCtx(db, true), g = await liveCtx(db, false);
+  await m.open('menu-edit.html?id=circus');
+  await m.fill('.me-sec >> nth=0 >> .me-nd-name', 'Блюдо из базы'); await m.fill('.me-sec >> nth=0 >> .me-nd-price', '999');
+  await m.click('.me-sec >> nth=0 >> [data-act="dish-add"]'); await m.click('#meSave');
+  await m.waitForFunction(() => document.getElementById('meMsg').textContent.includes('Сохранено'));
+  assert(db.menuPuts === 1 && Array.isArray(db.menu), 'меню не ушло в базу');
+  assert(JSON.stringify(db.menu).includes('Блюдо из базы') && JSON.stringify(db.menu).includes('999 ₸'), 'в базе нет нового блюда');
+  await g.goto(BASE + 'menu.html?id=circus');
+  await g.waitForFunction(() => (document.getElementById('menuRoot') || {}).textContent && document.getElementById('menuRoot').textContent.includes('Блюдо из базы'), null, { timeout: 8000 });
+  assert(!m.errors.length && !g.errors.length, m.errors[0] || g.errors[0]);
+  await m.context().close(); await g.context().close();
+});
+await check('рабочий режим: базе отказ (повтор названия) — менеджер видит причину, правки не теряются', async () => {
+  const db = fakeTableDb(); db.role = 'manager'; const m = await liveCtx(db, true);
+  const base = db.handler;
+  await m.unroute('https://fake.supabase.co/**');
+  await m.route('https://fake.supabase.co/**', (r) => /venue_menu_put/.test(r.request().url())
+    ? r.fulfill({ status: 400, contentType: 'application/json', body: '{"message":"oryn_duplicate_name"}' }) : base(r));
+  await m.open('menu-edit.html?id=circus');
+  await m.fill('.me-dish >> nth=0 >> .me-price', '5000'); await m.click('#meSave');
+  await m.waitForFunction(() => document.getElementById('meMsg').textContent.includes('не должны повторяться'));
+  assert(await m.isEnabled('#meSave'), 'после отказа нельзя повторить');
+  assert((await m.inputValue('.me-dish >> nth=0 >> .me-price')) === '5000', 'правка пропала');
+  const own = m.errors.filter((e) => !/status of 400/.test(e)); assert(!own.length, own[0]);
+  await m.context().close();
 });
 
 await check('ни одного запроса к чужим серверам (кроме базы и карт)', async () => {
