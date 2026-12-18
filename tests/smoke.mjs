@@ -233,9 +233,9 @@ await check('английский: переключатель EN перевод�
   const txt = await p.textContent('body');
   assert(txt.includes('Call the waiter') && txt.includes('My bill'), 'нет перевода на столе');
   await open(p, 'gift.html?id=circus');
-  assert((await p.textContent('body')).includes('Gift certificate'), 'нет перевода сертификата');
+  assert((await p.textContent('body')).includes('Gift card'), 'нет перевода сертификата');
   await open(p, 'index.html?lang=ru');
-  assert(!(await p.textContent('body')).includes('Gift certificate'), 'язык не вернулся на русский');
+  assert(!(await p.textContent('body')).includes('Gift card'), 'язык не вернулся на русский');
   assert(!p.errors.length, p.errors[0]);
   await p.context().close();
 });
