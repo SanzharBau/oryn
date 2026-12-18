@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">   <!-- служебная страница: не показывать в поиске -->
+  <meta name="theme-color" content="#0C1E30">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-title" content="Orын">
+  <title>Редактор меню</title>
+  <link rel="preload" href="fonts/jost-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="fonts/fonts.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="kds-body">
+  <!-- ==========================================================================
+       РЕДАКТОР МЕНЮ (для владельца и менеджера кафе)
+       --------------------------------------------------------------------------
+       Цены, названия, описания, стоп-лист, метки, новые блюда и разделы.
+       Сохранить — и гости сразу видят новое меню; цены сами попадают в проверку
+       заказов на сервере. Фото блюд пока кладутся в venues.js.
+       Демо (база не подключена): правки хранятся в этом браузере.
+       ========================================================================== -->
+  <header class="kds-head">
+    <a class="kds-back" id="meBack" href="owner.html">&larr; Кабинет</a>
+    <div class="kds-title"><b>Редактор меню</b><span id="meVenue"></span></div>
+    <div class="kds-clock"><b id="meCount">0</b><span>блюд</span></div>
+  </header>
+
+  <main class="me">
+    <p class="me-intro" id="meIntro"></p>
+    <div id="meRoot"></div>
+    <div class="me-add-section">
+      <input type="text" id="meNewSection" maxlength="80" placeholder="Новый раздел, например «Десерты»" aria-label="Название нового раздела">
+      <button type="button" class="btn btn-ghost" id="meAddSection">Добавить раздел</button>
+    </div>
+  </main>
+
+  <div class="me-bar" id="meBar">
+    <div class="me-bar-msg" id="meMsg" aria-live="polite">Изменений нет</div>
+    <button type="button" class="btn btn-ghost btn-small" id="meReset">Вернуть как было</button>
+    <a class="btn btn-ghost btn-small" id="meView" href="menu.html" target="_blank" rel="noopener">Как видят гости</a>
+    <button type="button" class="btn btn-coral" id="meSave" disabled>Сохранить</button>
+  </div>
+
+  <script src="venues.js"></script>
+  <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="bookings-store.js"></script>
+  <script src="staff-gate.js" data-staff-gate="owner"></script>
+  <script>
+    applyTheme(platform.theme);
+    var venue = getVenue();
+    document.getElementById('meVenue').textContent = venue.name;
+    document.getElementById('meBack').href = 'owner.html?id=' + encodeURIComponent(venue.id);
+    document.getElementById('meView').href = 'menu.html?id=' + encodeURIComponent(venue.id);
+    document.title = 'Редактор меню — ' + venue.name;
+
+    var LIVE = typeof OrynStore !== 'undefined' && OrynStore.live;
+    document.getElementById('meIntro').textContent = LIVE
+      ? 'Правки видят все гости сразу после «Сохранить». Цены сами попадают в проверку заказов на сервере.'
+      : 'Демо: правки хранятся в этом браузере, меню можно посмотреть кнопкой «Как видят гости». В рабочем режиме они сохраняются в базе.';
+
+    var TAGS = [['halal', 'Халяль'], ['veg', 'Вегетарианское'], ['vegan', 'Веган'], ['kids', 'Детям'], ['spicy', 'Острое']];
+    var ALLERGENS = [['gluten', 'Глютен'], ['milk', 'Молоко'], ['egg', 'Яйца'], ['nuts', 'Орехи'],
+                     ['fish', 'Рыба'], ['seafood', 'Морепродукты'], ['soy', 'Соя'], ['sesame', 'Кунжут']];
+
+    /* Рабочая копия: правим её, в меню гостей она попадает только после «Сохранить» */
+    var menu = JSON.parse(JSON.stringify(venue.menu));
+    var dirty = false, saving = false;
+    var openDish = {};   // «Ещё» открыто у блюда: ключ «раздел|номер»
+
+    function priceNum(p) { return Number(String(p == null ? '' : p).replace(/[^\d]/g, '')) || 0; }
+    function priceText(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₸'; }
+    function uid() { return 's' + Math.random().toString(36).slice(2, 8); }
+
+    function setDirty(v) {
+      dirty = v;
+      document.getElementById('meSave').disabled = !v || saving;
+      setMsg(v ? 'Есть несохранённые изменения' : 'Изменений нет', v ? 'warn' : '');
+    }
+    function setMsg(text, cls) {
+      var el = document.getElementById('meMsg');
+      el.textContent = text; el.className = 'me-bar-msg' + (cls ? ' ' + cls : '');
+    }
+
+    /* Проверка перед сохранением: у каждого блюда название и цена, названия не повторяются */
+    function problems() {
+      var out = [], seen = {};
+      menu.forEach(function (sec, si) {
+        if (!sec.section.trim()) out.push('Раздел ' + (si + 1) + ': нет названия');
+        sec.items.forEach(function (d) {
+          var name = d.name.trim();
+          if (!name) { out.push('«' + sec.section + '»: у блюда нет названия'); return; }
+          if (seen[name]) out.push('Название «' + name + '» повторяется');
+          seen[name] = true;
+          if (!priceNum(d.price)) out.push('«' + name + '»: не указана цена');
+        });
+      });
+      if (!menu.some(function (s) { return s.items.length; })) out.push('В меню нет ни одного блюда');
+      return out;
+    }
+
+    function render() {
+      var total = 0;
+      var html = menu.map(function (sec, si) {
+        total += sec.items.length;
+        return '<section class="me-sec" data-si="' + si + '">' +
+          '<div class="me-sec-head">' +
+            '<input type="text" class="me-sec-name" data-f="section" value="' + esc(sec.section) + '" maxlength="80" aria-label="Название раздела">' +
+            '<div class="me-mv">' +
+              '<button type="button" class="me-ic" data-act="sec-up" aria-label="Раздел выше"' + (si === 0 ? ' disabled' : '') + '>↑</button>' +
+              '<button type="button" class="me-ic" data-act="sec-down" aria-label="Раздел ниже"' + (si === menu.length - 1 ? ' disabled' : '') + '>↓</button>' +
+              '<button type="button" class="me-ic bad" data-act="sec-del" aria-label="Удалить раздел">✕</button>' +
+            '</div>' +
+          '</div>' +
+          sec.items.map(function (d, di) { return dishHtml(sec, si, d, di); }).join('') +
+          '<div class="me-newdish">' +
+            '<input type="text" class="me-nd-name" placeholder="Название нового блюда" maxlength="80" aria-label="Название нового блюда">' +
+            '<input type="number" class="me-nd-price" inputmode="numeric" min="0" placeholder="Цена, ₸" aria-label="Цена нового блюда">' +
+            '<button type="button" class="btn btn-ghost btn-small" data-act="dish-add">Добавить блюдо</button>' +
+          '</div>' +
+        '</section>';
+      }).join('');
+      document.getElementById('meRoot').innerHTML = html;
+      document.getElementById('meCount').textContent = total;
+    }
+
+    function chips(list, have, field) {
+      return list.map(function (t) {
+        var on = (have || []).indexOf(t[0]) !== -1;
+        return '<label class="me-chip' + (on ? ' on' : '') + '"><input type="checkbox" data-chip="' + field + '" value="' + t[0] + '"' + (on ? ' checked' : '') + '>' + t[1] + '</label>';
+      }).join('');
+    }
+
+    function dishHtml(sec, si, d, di) {
+      var key = si + '|' + di, open = !!openDish[key];
+      var hasAll = Array.isArray(d.allergens);
+      return '<div class="me-dish' + (d.stop ? ' stop' : '') + '" data-di="' + di + '">' +
+        '<div class="me-row">' +
+          '<input type="text" class="me-name" data-f="name" value="' + esc(d.name) + '" maxlength="80" aria-label="Название блюда">' +
+          '<input type="number" class="me-price" data-f="price" inputmode="numeric" min="0" value="' + (priceNum(d.price) || '') + '" aria-label="Цена, тенге">' +
+          '<label class="me-stop"><input type="checkbox" data-f="stop"' + (d.stop ? ' checked' : '') + '> Нет сегодня</label>' +
+        '</div>' +
+        '<div class="me-row me-row-btns">' +
+          '<button type="button" class="me-link" data-act="more">' + (open ? 'Скрыть' : 'Описание и метки') + '</button>' +
+          '<div class="me-mv">' +
+            '<button type="button" class="me-ic" data-act="dish-up" aria-label="Выше"' + (di === 0 ? ' disabled' : '') + '>↑</button>' +
+            '<button type="button" class="me-ic" data-act="dish-down" aria-label="Ниже"' + (di === sec.items.length - 1 ? ' disabled' : '') + '>↓</button>' +
+            '<button type="button" class="me-ic bad" data-act="dish-del" aria-label="Удалить блюдо">✕</button>' +
+          '</div>' +
+        '</div>' +
+        (open ?
+          '<div class="me-more">' +
+            '<label class="me-lbl">Состав (короткая строка под названием)<input type="text" data-f="compo" value="' + esc(d.compo || '') + '" maxlength="200"></label>' +
+            '<label class="me-lbl">Время приготовления, например «~15 мин»<input type="text" data-f="cookTime" value="' + esc(d.cookTime || '') + '" maxlength="20"></label>' +
+            '<div class="me-lbl">Метки<div class="me-chips">' + chips(TAGS, d.tags, 'tags') + '</div></div>' +
+            '<div class="me-lbl">Аллергены' +
+              '<label class="me-chip me-known' + (hasAll ? ' on' : '') + '"><input type="checkbox" data-f="allergensKnown"' + (hasAll ? ' checked' : '') + '>Аллергены указаны</label>' +
+              (hasAll ? '<div class="me-chips">' + chips(ALLERGENS, d.allergens, 'allergens') + '</div>'
+                      : '<div class="me-hint">Пока не указаны: при фильтре «без аллергена» блюдо скрывается, лучше скрыть, чем ошибиться.</div>') +
+            '</div>' +
+          '</div>' : '') +
+      '</div>';
+    }
+
+    var root = document.getElementById('meRoot');
+    function find(el) {
+      var s = el.closest('.me-sec'); if (!s) return null;
+      var si = Number(s.getAttribute('data-si')), dEl = el.closest('.me-dish');
+      return { si: si, sec: menu[si], di: dEl ? Number(dEl.getAttribute('data-di')) : -1, dish: dEl ? menu[si].items[Number(dEl.getAttribute('data-di'))] : null };
+    }
+    function swap(list, i, j) { var t = list[i]; list[i] = list[j]; list[j] = t; }
+
+    /* Печать в полях: правим данные, не перерисовывая список (курсор остаётся на месте) */
+    root.addEventListener('input', function (e) {
+      var el = e.target, f = el.getAttribute('data-f'); if (!f || el.type === 'checkbox') return;
+      var at = find(el); if (!at) return;
+      if (f === 'section') at.sec.section = el.value;
+      else if (at.dish) {
+        if (f === 'price') at.dish.price = el.value === '' ? '' : priceText(Number(el.value));
+        else if (f === 'cookTime' || f === 'compo') { if (el.value) at.dish[f] = el.value; else delete at.dish[f]; }
+        else at.dish[f] = el.value;
+      }
+      setDirty(true);
+    });
+    root.addEventListener('change', function (e) {
+      var el = e.target, at = find(el); if (!at || !at.dish) return;
+      if (el.getAttribute('data-f') === 'stop') {
+        if (el.checked) at.dish.stop = true; else delete at.dish.stop;
+        el.closest('.me-dish').classList.toggle('stop', el.checked);
+      } else if (el.getAttribute('data-f') === 'allergensKnown') {
+        if (el.checked) at.dish.allergens = []; else delete at.dish.allergens;
+        render();
+      } else if (el.getAttribute('data-chip')) {
+        var field = el.getAttribute('data-chip'), list = (at.dish[field] || []).slice(), i = list.indexOf(el.value);
+        if (el.checked && i === -1) list.push(el.value); else if (!el.checked && i !== -1) list.splice(i, 1);
+        if (field === 'tags' && !list.length) delete at.dish.tags; else at.dish[field] = list;
+        el.closest('.me-chip').classList.toggle('on', el.checked);
+      }
+      setDirty(true);
+    });
+    root.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-act]'); if (!b) return;
+      var act = b.getAttribute('data-act'), at = find(b); if (!at) return;
+      if (act === 'more') { var k = at.si + '|' + at.di; openDish[k] = !openDish[k]; render(); return; }
+      if (act === 'dish-add') {
+        var box = b.closest('.me-newdish'), name = box.querySelector('.me-nd-name').value.trim(), price = Number(box.querySelector('.me-nd-price').value);
+        if (!name) { setMsg('Напишите название блюда', 'bad'); box.querySelector('.me-nd-name').focus(); return; }
+        if (!price) { setMsg('Укажите цену блюда', 'bad'); box.querySelector('.me-nd-price').focus(); return; }
+        at.sec.items.push({ name: name, price: priceText(price), compo: '', emoji: '🍽' });
+        openDish[at.si + '|' + (at.sec.items.length - 1)] = true;   // сразу открыть описание
+      }
+      else if (act === 'dish-up' && at.di > 0) swap(at.sec.items, at.di, at.di - 1);
+      else if (act === 'dish-down' && at.di < at.sec.items.length - 1) swap(at.sec.items, at.di, at.di + 1);
+      else if (act === 'dish-del') {
+        if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Точно?'; b.classList.add('sure'); return; }
+        at.sec.items.splice(at.di, 1); openDish = {};
+      }
+      else if (act === 'sec-up' && at.si > 0) swap(menu, at.si, at.si - 1);
+      else if (act === 'sec-down' && at.si < menu.length - 1) swap(menu, at.si, at.si + 1);
+      else if (act === 'sec-del') {
+        if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Удалить раздел и все блюда?'; b.classList.add('sure'); return; }
+        menu.splice(at.si, 1); openDish = {};
+      }
+      setDirty(true); render();
+    });
+
+    document.getElementById('meAddSection').addEventListener('click', function () {
+      var inp = document.getElementById('meNewSection'), name = inp.value.trim();
+      if (!name) { setMsg('Напишите название раздела', 'bad'); inp.focus(); return; }
+      menu.push({ id: uid(), section: name, sub: '', color: '#F3E7DA', items: [] });
+      inp.value = ''; setDirty(true); render();
+    });
+
+    /* ------------------------------------------------------------------------
+       СОХРАНЕНИЕ. Демо — в этот браузер. Рабочий режим — в базу (venue_menu_put);
+       сервер сам обновит цены для проверки заказов и ответит, если что-то не так.
+       ------------------------------------------------------------------------ */
+    var REFUSALS = {
+      oryn_duplicate_name: 'Названия блюд не должны повторяться',
+      oryn_bad_price: 'У каждого блюда нужна цена',
+      oryn_bad_dish: 'У каждого блюда нужно название',
+      oryn_bad_section: 'У каждого раздела нужно название',
+      oryn_bad_menu: 'В меню должен быть хотя бы один раздел с блюдом',
+      oryn_menu_too_big: 'Меню слишком большое',
+      forbidden: 'Менять меню может только владелец или менеджер'
+    };
+    function refusalText(e) {
+      var m = /oryn_\w+|forbidden/.exec(String(e && e.message || ''));
+      return m && REFUSALS[m[0]] ? REFUSALS[m[0]] : 'Не удалось сохранить: нет связи с базой. Правки не потеряны, попробуйте ещё раз.';
+    }
+    function clean() {
+      return menu.map(function (s) {
+        return Object.assign({}, s, { section: s.section.trim(), items: s.items.map(function (d) {
+          var c = Object.assign({}, d, { name: d.name.trim() });
+          return JSON.parse(JSON.stringify(c));
+        }) });
+      });
+    }
+    document.getElementById('meSave').addEventListener('click', function () {
+      var bad = problems();
+      if (bad.length) { setMsg(bad[0] + (bad.length > 1 ? ' (и ещё ' + (bad.length - 1) + ')' : ''), 'bad'); return; }
+      var out = clean();
+      saving = true; document.getElementById('meSave').disabled = true; setMsg('Сохраняю…', '');
+      var job = LIVE ? OrynStore.rpcUser('venue_menu_put', { p_venue: venue.id, p: out }) : Promise.resolve();
+      job.then(function () {
+        MenuOverride.save(venue.id, out);
+        menu = JSON.parse(JSON.stringify(out));
+        saving = false; setDirty(false); setMsg('Сохранено. Гости видят новое меню.', 'ok'); render();
+      }).catch(function (e) {
+        saving = false; document.getElementById('meSave').disabled = false; setMsg(refusalText(e), 'bad');
+      });
+    });
+    document.getElementById('meReset').addEventListener('click', function () {
+      var b = this;
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Точно вернуть?'; setTimeout(function () { b.dataset.sure = ''; b.textContent = 'Вернуть как было'; }, 4000); return; }
+      b.dataset.sure = ''; b.textContent = 'Вернуть как было';
+      var job = LIVE ? OrynStore.rpcUser('venue_menu_reset', { p_venue: venue.id }) : Promise.resolve();
+      job.then(function () {
+        MenuOverride.reset(venue.id);
+        menu = JSON.parse(JSON.stringify(venue.menuDefault || venue.menu));
+        openDish = {}; setDirty(false); setMsg('Меню возвращено к исходному', 'ok'); render();
+      }).catch(function (e) { setMsg(refusalText(e), 'bad'); });
+    });
+    window.addEventListener('beforeunload', function (e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+    render();
+  </script>
+</body>
+</html>

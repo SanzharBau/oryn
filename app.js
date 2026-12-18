@@ -92,8 +92,67 @@ function getVenueId() {
 }
 
 function getVenue() {
-  return venues[getVenueId()];
+  return MenuOverride.apply(venues[getVenueId()]);
 }
+
+/* ============================================================================
+   МЕНЮ, ИЗМЕНЁННОЕ В РЕДАКТОРЕ (menu-edit.html)
+   ----------------------------------------------------------------------------
+   Базовое меню лежит в venues.js. Кафе правит его в редакторе, и тогда:
+     • демо (база не подключена): правка хранится в этом браузере, ключ
+       oryn.menu.<id заведения>, видна на всех страницах сайта в нём;
+     • рабочий режим: меню хранится в базе (supabase/menu-editor.sql), а в
+       браузере лежит копия — страница сразу рисуется по ней, а свежее меню
+       подтягивается в фоне. Если оно отличается, страница один раз
+       перезагружается. venue.menuDefault — меню из venues.js (для «вернуть как было»).
+   ============================================================================ */
+var MenuOverride = (function () {
+  function key(id) { return 'oryn.menu.' + id; }
+  function read(id) { try { return JSON.parse(localStorage.getItem(key(id))); } catch (e) { return null; } }
+  function backend() {
+    var c = typeof ORYN_BACKEND !== 'undefined' ? ORYN_BACKEND : null;
+    return c && c.supabaseUrl && c.anonKey ? c : null;
+  }
+
+  function apply(venue) {
+    if (!venue || venue._menuChecked) return venue;
+    venue._menuChecked = true;
+    venue.menuDefault = venue.menu;
+    var saved = read(venue.id);
+    if (saved && Array.isArray(saved.menu) && saved.menu.length) venue.menu = saved.menu;
+    window.addEventListener('DOMContentLoaded', function () { refresh(venue); });
+    return venue;
+  }
+
+  /* Рабочий режим: спросить у базы свежее меню (без входа, как гость) */
+  function refresh(venue) {
+    var c = backend();
+    if (!c || !window.fetch) return;
+    fetch(c.supabaseUrl.replace(/\/+$/, '') + '/rest/v1/rpc/venue_menu_get', {
+      method: 'POST',
+      headers: { 'apikey': c.anonKey, 'Authorization': 'Bearer ' + c.anonKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_venue: venue.id })
+    }).then(function (r) { return r.ok ? r.json() : undefined; }).then(function (menu) {
+      if (menu === undefined) return;                       // сеть или ошибка: остаёмся как есть
+      var have = read(venue.id);
+      var same = menu === null ? !have : (have && JSON.stringify(have.menu) === JSON.stringify(menu));
+      if (same) return;
+      if (menu === null) localStorage.removeItem(key(venue.id));
+      else localStorage.setItem(key(venue.id), JSON.stringify({ menu: menu, at: Date.now() }));
+      /* один раз на каждое новое меню, чтобы не крутиться по кругу */
+      var mark = 'oryn.menu.reloaded.' + venue.id, sig = String(menu === null ? 'none' : JSON.stringify(menu).length);
+      if (sessionStorage.getItem(mark) === sig) return;
+      sessionStorage.setItem(mark, sig);
+      location.reload();
+    }).catch(function () {});
+  }
+
+  function save(venueId, menu) { localStorage.setItem(key(venueId), JSON.stringify({ menu: menu, at: Date.now() })); }
+  function reset(venueId) { localStorage.removeItem(key(venueId)); }
+  function isCustom(venueId) { return !!read(venueId); }
+
+  return { apply: apply, save: save, reset: reset, isCustom: isCustom };
+})();
 
 /* Есть ли у заведения зал со столами. У фастфуда «только навынос»
    зала нет: вместо брони стола — заказ с оплатой онлайн (order.js). */
