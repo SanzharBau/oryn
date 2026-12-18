@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Экран официанта — Orын</title>
+  <link rel="preload" href="fonts/jost-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="fonts/fonts.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="kds-body">
+  <!-- ==========================================================================
+       ЭКРАН ОФИЦИАНТА (планшет или телефон в зале)
+       --------------------------------------------------------------------------
+       Вызовы со столов, заказы по QR, открытые счета, блюда к броням,
+       QR-коды на столы и проверка подарочных сертификатов.
+       Демо: данные в этом браузере. Откройте table.html?id=circus&t=Д5 в
+       соседней вкладке — заказ и вызов появятся здесь сразу.
+       ========================================================================== -->
+  <header class="kds-head">
+    <a class="kds-back" id="wtBack" href="owner.html">&larr; Кабинет</a>
+    <div class="kds-title"><b>Зал и официанты</b><span id="wtVenue"></span></div>
+    <div class="kds-clock"><b id="wtClock">--:--</b><span>демо</span></div>
+  </header>
+
+  <div class="wt-tools">
+    <button type="button" class="btn btn-ghost btn-small" id="wtDemo">Показать пример</button>
+    <button type="button" class="btn btn-ghost btn-small" id="wtQrBtn">QR на столы</button>
+    <button type="button" class="btn btn-ghost btn-small" id="wtGiftBtn">Сертификаты</button>
+    <label class="wt-sound"><input type="checkbox" id="wtSound" checked> Звук</label>
+  </div>
+
+  <main class="kds wt">
+    <section class="kds-col">
+      <h2 class="kds-col-title">Вызовы <span id="wtCallsN"></span></h2>
+      <div id="wtCalls"></div>
+    </section>
+    <section class="kds-col">
+      <h2 class="kds-col-title">Заказы со столов <span id="wtOrdersN"></span></h2>
+      <div id="wtOrders"></div>
+      <h3 class="kds-sub">Блюда к броням</h3>
+      <div id="wtPre"></div>
+    </section>
+    <section class="kds-col">
+      <h2 class="kds-col-title">Открытые счета</h2>
+      <div id="wtTabs"></div>
+    </section>
+  </main>
+
+  <!-- QR-коды на столы: печать листа -->
+  <div class="overlay" id="wtQr">
+    <div class="modal wt-wide">
+      <button class="close-btn" type="button" data-close aria-label="Закрыть">&times;</button>
+      <div class="modal-body">
+        <h2>QR-коды на столы</h2>
+        <p class="gx-muted">Распечатайте и поставьте на стол (тейбл-тент или наклейка). Гость сканирует камерой: меню, заказ, вызов официанта и счёт.</p>
+        <button type="button" class="btn btn-small" id="wtPrint">Печать</button>
+        <div class="wt-qr-grid" id="wtQrGrid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Сертификаты: проверить, списать, отметить оплату -->
+  <div class="overlay" id="wtGift">
+    <div class="modal">
+      <button class="close-btn" type="button" data-close aria-label="Закрыть">&times;</button>
+      <div class="modal-body">
+        <h2>Подарочные сертификаты</h2>
+        <div class="field"><label for="wtCode">Код с сертификата</label><input id="wtCode" placeholder="OR-XXXX-XXXX" autocomplete="off"></div>
+        <button type="button" class="btn" id="wtCheck">Проверить</button>
+        <div id="wtGiftRes"></div>
+        <h3 class="kds-sub">Ждут оплаты</h3>
+        <div id="wtGiftUnpaid"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tb-toast" id="wtToast"></div>
+
+  <script src="venues.js"></script>
+  <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="bookings-store.js"></script>
+  <script src="staff-gate.js" data-staff-gate="any"></script>
+  <script src="vendor/qrcode.js"></script>
+  <script src="table-store.js"></script>
+  <script>
+    applyTheme(platform.theme);
+    var venue = getVenue();
+    var T = TableService, money = T.money;
+    document.getElementById('wtVenue').textContent = venue.name;
+    document.getElementById('wtBack').href = 'owner.html?id=' + encodeURIComponent(venue.id);
+    var PAY = { kaspi: 'Kaspi QR', card: 'картой', cash: 'наличными' };
+    var ST = { 'new': 'Новый', cooking: 'Готовится', served: 'Подано' };
+
+    function toast(text) {
+      var el = document.getElementById('wtToast');
+      el.textContent = text; el.classList.add('show');
+      clearTimeout(el._t); el._t = setTimeout(function () { el.classList.remove('show'); }, 3500);
+    }
+    function ago(ts) { var m = Math.max(0, Math.round((Date.now() - ts) / 60000)); return m ? m + ' мин' : 'сейчас'; }
+    function ageCls(ts) { var m = (Date.now() - ts) / 60000; return m < 2 ? 'ok' : m < 5 ? 'warn' : 'bad'; }
+
+    /* Звук нового вызова или заказа */
+    var seen = null;
+    function beep() {
+      if (!document.getElementById('wtSound').checked) return;
+      try {
+        var ctx = new (window.AudioContext || window.webkitAudioContext)(), o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.value = 880; o.connect(g); g.connect(ctx.destination); g.gain.value = 0.08;
+        o.start(); o.stop(ctx.currentTime + 0.25);
+      } catch (e) { /* без звука */ }
+    }
+
+    function render() {
+      var s = T.load(venue.id);
+      var calls = s.calls.filter(function (c) { return !c.done && c.ts > (s.closed[c.table] || 0); }).sort(function (a, b) { return a.ts - b.ts; });
+      var orders = s.orders.filter(function (o) { return (o.status === 'new' || o.status === 'cooking') && o.ts > (s.closed[o.table] || 0); }).sort(function (a, b) { return a.ts - b.ts; });
+      var pre = s.orders.filter(function (o) { return o.status === 'pre'; }).sort(function (a, b) {
+        return ((a.booking.date || '') + a.booking.time) < ((b.booking.date || '') + b.booking.time) ? -1 : 1;
+      });
+
+      /* новое с прошлого раза → звук */
+      var ids = calls.map(function (c) { return c.id; }).concat(orders.filter(function (o) { return o.status === 'new'; }).map(function (o) { return o.id; }));
+      if (seen && ids.some(function (id) { return seen.indexOf(id) === -1; })) beep();
+      seen = ids;
+
+      document.getElementById('wtCallsN').textContent = calls.length || '';
+      document.getElementById('wtCalls').innerHTML = calls.length ? calls.map(function (c) {
+        var bill = c.kind === 'bill';
+        return '<div class="kds-order wt-call' + (bill ? ' is-bill' : '') + '">' +
+          '<div class="kds-order-head"><b>Стол ' + esc(c.table) + '</b><span class="kds-wait ' + ageCls(c.ts) + '">' + ago(c.ts) + '</span></div>' +
+          '<div class="kds-item"><div class="kds-item-main">' +
+            '<div class="kds-item-name">' + (bill ? 'Просят счёт' : 'Зовут официанта') + '</div>' +
+            (bill ? '<div class="kds-item-meta">' + money(c.amount || 0) + (c.tip ? ' + чаевые ' + money(c.tip) + ' (' + c.tipPct + '%)' : '') +
+                    ' · ' + esc(PAY[c.pay] || '') + '<br>' + esc(c.split || '') + '</div>' : '') +
+          '</div>' +
+          (c.going ? '<button type="button" class="btn kds-btn" data-done="' + c.id + '">Готово</button>'
+                   : '<button type="button" class="btn btn-coral kds-btn" data-go="' + c.id + '">Иду</button>') +
+          '</div></div>';
+      }).join('') : '<p class="kds-empty">Вызовов нет. Гость нажмёт «Позвать официанта» или «Попросить счёт» — карточка появится здесь со звуком.</p>';
+
+      document.getElementById('wtOrdersN').textContent = orders.length || '';
+      document.getElementById('wtOrders').innerHTML = orders.length ? orders.map(function (o) {
+        return '<div class="kds-order"><div class="kds-order-head"><b>Стол ' + esc(o.table) + '</b><span>' + T.clock(o.ts) + ' · ' + ST[o.status] + '</span></div>' +
+          o.items.map(function (i) { return '<div class="kds-item"><div class="kds-item-main"><div class="kds-item-name">' + esc(i.name) + ' × ' + i.qty + '</div></div></div>'; }).join('') +
+          (o.note ? '<div class="kds-item"><div class="kds-item-meta">✎ ' + esc(o.note) + '</div></div>' : '') +
+          '<div class="kds-item wt-row">' + (o.status === 'new'
+            ? '<button type="button" class="btn btn-coral kds-btn" data-order="' + o.id + '" data-to="cooking">Принять на кухню</button>'
+            : '<button type="button" class="btn kds-btn" data-order="' + o.id + '" data-to="served">Подано</button>') + '</div></div>';
+      }).join('') : '<p class="kds-empty">Новых заказов нет.</p>';
+
+      document.getElementById('wtPre').innerHTML = pre.length ? pre.map(function (o) {
+        return '<div class="kds-order"><div class="kds-order-head"><b>' + esc(o.booking.time) + (o.table !== '—' ? ' · стол ' + esc(o.table) : '') + '</b><span>' + esc(o.booking.date ? prettyDate(o.booking.date) : '') + '</span></div>' +
+          '<div class="kds-item"><div class="kds-item-main"><div class="kds-item-meta">' +
+            o.items.map(function (i) { return esc(i.name) + ' × ' + i.qty; }).join(', ') + (o.note ? '<br>✎ ' + esc(o.note) : '') + '</div></div>' +
+          '<button type="button" class="btn kds-btn" data-order="' + o.id + '" data-to="new">Гость пришёл</button></div></div>';
+      }).join('') : '<p class="kds-empty">Гость может выбрать блюда заранее после брони. Здесь они ждут его прихода.</p>';
+
+      var tabs = T.openTables(venue.id);
+      document.getElementById('wtTabs').innerHTML = tabs.length ? tabs.map(function (t) {
+        return '<div class="kds-order"><div class="kds-order-head"><b>Стол ' + esc(t.table) + '</b><span>' + money(t.bill.total) + '</span></div>' +
+          '<div class="kds-item"><div class="kds-item-main"><div class="kds-item-meta">' +
+            t.bill.items.map(function (i) { return esc(i.name) + ' × ' + i.qty; }).join(', ') + '</div></div>' +
+          '<button type="button" class="btn btn-ghost kds-btn" data-close-table="' + esc(t.table) + '">Оплачен, закрыть</button></div></div>';
+      }).join('') : '<p class="kds-empty">Открытых счетов нет.</p>';
+    }
+
+    document.querySelector('.wt').addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.go) { T.setCall(venue.id, b.dataset.go, { going: true, goingAt: Date.now() }); }
+      else if (b.dataset.done) { T.setCall(venue.id, b.dataset.done, { done: true }); }
+      else if (b.dataset.order) { T.setOrder(venue.id, b.dataset.order, b.dataset.to); }
+      else if (b.dataset.closeTable) {
+        if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Точно оплачен?'; return; }
+        T.closeTable(venue.id, b.dataset.closeTable);
+        toast('Стол ' + b.dataset.closeTable + ' закрыт. Гостю засчитан визит в карте гостя.');
+      }
+      render();
+    });
+
+    /* Пример для показа клиенту */
+    document.getElementById('wtDemo').addEventListener('click', function () {
+      var dishes = []; venue.menu.forEach(function (s) { s.items.forEach(function (d) { if (!d.stop) dishes.push(d); }); });
+      T.addOrder(venue.id, 'Д5', [{ name: dishes[0].name, price: dishes[0].price, qty: 1 }, { name: dishes[1].name, price: dishes[1].price, qty: 2 }], 'соус отдельно');
+      T.addCall(venue.id, 'О3', 'waiter');
+      T.addOrder(venue.id, 'О3', [{ name: dishes[3].name, price: dishes[3].price, qty: 2 }], '');
+      var b = T.addOrder(venue.id, 'О3', [{ name: dishes[5].name, price: dishes[5].price, qty: 1 }], '');
+      T.setOrder(venue.id, b.id, 'served');
+      T.addCall(venue.id, 'О3', 'bill', { pay: 'kaspi', tipPct: 10, amount: T.bill(venue.id, 'О3').total, tip: Math.round(T.bill(venue.id, 'О3').total / 10), split: 'поровну на 2' });
+      T.addOrder(venue.id, 'К1', [{ name: dishes[2].name, price: dishes[2].price, qty: 3 }], 'день рождения, свечу в десерт',
+        { id: 'demo', date: todayISO(), time: '19:30' });
+      render();
+    });
+
+    /* QR на столы */
+    function tableUrl(t) {
+      var base = location.href.replace(/[^/]*$/, '');
+      return base + 'table.html?id=' + encodeURIComponent(venue.id) + '&t=' + encodeURIComponent(t) + '&src=qr-table';
+    }
+    function qrSvg(url) { var q = qrcode(0, 'M'); q.addData(url); q.make(); return q.createSvgTag({ cellSize: 4, margin: 1, scalable: true }); }
+    document.getElementById('wtQrBtn').addEventListener('click', function () {
+      var tables = hallTables(venue).map(function (t) { return t.id; });
+      document.getElementById('wtQrGrid').innerHTML = tables.map(function (t) {
+        return '<div class="wt-qr"><div class="wt-qr-code">' + qrSvg(tableUrl(t)) + '</div><b>Стол ' + esc(t) + '</b>' +
+          '<span>Меню · заказ · официант · счёт</span><small>' + esc(venue.name) + '</small></div>';
+      }).join('');
+      document.getElementById('wtQr').classList.add('open');
+    });
+    document.getElementById('wtPrint').addEventListener('click', function () { document.body.classList.add('wt-printing'); window.print(); setTimeout(function () { document.body.classList.remove('wt-printing'); }, 500); });
+
+    /* Сертификаты */
+    function giftHtml(g) {
+      var st = { unpaid: 'Ждёт оплаты', active: 'Действует', used: 'Использован' }[g.status];
+      var expired = g.validUntil < todayISO();
+      return '<div class="kds-order"><div class="kds-order-head"><b>' + esc(g.code) + '</b><span>' + (expired ? 'Истёк' : st) + '</span></div>' +
+        '<div class="kds-item"><div class="kds-item-main"><div class="kds-item-name">Остаток ' + money(g.balance) + ' из ' + money(g.amount) + '</div>' +
+        '<div class="kds-item-meta">До ' + esc(prettyDate(g.validUntil)) + (g.to ? ' · для: ' + esc(g.to) : '') + (g.history.length ? ' · списаний: ' + g.history.length : '') + '</div></div></div>' +
+        (g.status === 'unpaid' ? '<div class="kds-item wt-row"><button type="button" class="btn btn-coral kds-btn" data-paid="' + esc(g.code) + '">Оплата пришла</button></div>'
+         : g.status === 'active' && !expired ? '<div class="kds-item wt-row"><input type="number" inputmode="numeric" min="1" class="wt-sum" id="wtSum" placeholder="Сумма счёта, ₸">' +
+             '<button type="button" class="btn kds-btn" data-redeem="' + esc(g.code) + '">Списать</button></div>' : '') +
+        '</div>';
+    }
+    function drawGifts(code) {
+      var res = document.getElementById('wtGiftRes');
+      if (code !== undefined) {
+        var g = T.getGift(venue.id, code);
+        res.innerHTML = g ? giftHtml(g) : '<p class="form-error">Сертификат с таким кодом не найден.</p>';
+      }
+      var unpaid = T.gifts(venue.id).filter(function (g) { return g.status === 'unpaid'; });
+      document.getElementById('wtGiftUnpaid').innerHTML = unpaid.length ? unpaid.map(giftHtml).join('') : '<p class="kds-empty">Нет.</p>';
+    }
+    document.getElementById('wtGiftBtn').addEventListener('click', function () { drawGifts(); document.getElementById('wtGift').classList.add('open'); });
+    document.getElementById('wtCheck').addEventListener('click', function () { drawGifts(document.getElementById('wtCode').value); });
+    document.getElementById('wtGift').addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.paid) { T.giftPaid(venue.id, b.dataset.paid); toast('Сертификат активирован. Покупатель увидит это по своей ссылке.'); drawGifts(b.dataset.paid); }
+      if (b.dataset.redeem) {
+        var input = b.parentNode.querySelector('.wt-sum');
+        var r = T.redeemGift(venue.id, b.dataset.redeem, Number(input.value));
+        var g = T.getGift(venue.id, b.dataset.redeem);
+        toast(r === 'ok' ? 'Списано. Остаток ' + money(g.balance) + '.' : 'Не списано: ' + ({ no_balance: 'укажите сумму', expired: 'срок истёк', unpaid: 'не оплачен' }[r] || r));
+        drawGifts(b.dataset.redeem);
+      }
+    });
+
+    document.querySelectorAll('[data-close]').forEach(function (b) {
+      b.addEventListener('click', function () { b.closest('.overlay').classList.remove('open'); });
+    });
+    function tick() { var d = new Date(); document.getElementById('wtClock').textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+    tick(); setInterval(function () { tick(); render(); }, 20000);
+    T.onChange(render);
+    render();
+  </script>
+</body>
+</html>

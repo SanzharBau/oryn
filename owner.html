@@ -35,6 +35,8 @@
       <div class="owner-head-btns">
         <a class="btn btn-ghost" id="reportsLink" href="reports.html">Отчёт по броням, ссылки и QR</a>
         <a class="btn btn-coral" id="hostessLink" href="hostess.html">Экран хостес — брони сегодня</a>
+        <!-- Заказы со столов по QR, вызовы, счета, сертификаты -->
+        <a class="btn btn-ghost" id="waiterLink" href="waiter.html" hidden>Экран официанта и QR на столы</a>
         <!-- Для фастфуда: экран кассы/кухни с предзаказами «ко времени» -->
         <a class="btn" id="preorderLink" href="preorders.html" hidden>Экран предзаказов</a>
       </div>
@@ -132,6 +134,7 @@
     var venue = initVenuePage('owner');
     document.getElementById('hostessLink').href = pageUrl('hostess', venue.id);
     document.getElementById('reportsLink').href = pageUrl('reports', venue.id);
+    if (venue.dineIn || venue.gift) { var wl = document.getElementById('waiterLink'); wl.href = pageUrl('waiter', venue.id); wl.hidden = false; }
     /* У фастфуда без зала броней нет — вместо хостес у него экран предзаказов */
     if (!hasHall(venue)) { document.getElementById('hostessLink').hidden = true; document.getElementById('reportsLink').hidden = true; }
 

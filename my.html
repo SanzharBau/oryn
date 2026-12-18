@@ -35,6 +35,7 @@
   <script src="app.js"></script>
   <script src="config.js"></script>
   <script src="bookings-store.js"></script>
+  <script src="table-store.js"></script>
   <script>
     applyTheme(platform.theme);
     if (typeof langSwitchHtml === 'function') document.getElementById('myLang').innerHTML = langSwitchHtml();
@@ -67,6 +68,8 @@
             ((v.contacts || {}).address ? ' · ' + esc(v.contacts.address) : '') + '</div>' +
           (open
             ? '<a class="btn" href="' + link + '">' + (x.status === 'new' && x.guestReply !== 'confirmed' ? 'Подтвердить или отменить' : 'Открыть бронь') + '</a>' +
+              (v.dineIn && v.dineIn.preorder && x.status !== 'waitlist' && !item.waitlist
+                ? '<a class="btn btn-ghost" href="' + preorderDishesUrl(v, { id: item.id, tableId: x.tableId || item.table, date: x.date, time: x.time }) + '">Выбрать блюда к приходу</a>' : '') +
               '<div class="done-actions">' +
                 '<button type="button" class="btn btn-ghost" data-share="' + esc(item.id) + '">Позвать друзей</button>' +
                 (map ? '<a class="btn btn-ghost" href="' + esc(map) + '" target="_blank" rel="noopener">Как добраться</a>'
@@ -79,10 +82,34 @@
         '</div>';
     }
 
+    /* Карты гостя: штампы за визиты (ставятся, когда официант закрыл стол) */
+    function loyaltyHtml() {
+      return Object.keys(venues).filter(function (id) { return venues[id].loyalty && TableService.stamps(id).count; }).map(function (id) {
+        var v = venues[id], L = v.loyalty, s = TableService.stamps(id);
+        var inCard = s.count % L.every || L.every;
+        if (s.rewards) inCard = L.every;
+        return '<div class="gx-card my-loyal"><div class="my-top"><b>Карта гостя · ' + esc(v.name) + '</b><span class="my-st ok">' + s.count + ' ' + (s.count === 1 ? 'визит' : 'визитов') + '</span></div>' +
+          '<div class="tb-stamps">' + Array.from({ length: L.every }, function (_, i) {
+            return '<span class="' + (i < inCard ? 'on' : '') + '">' + (i === L.every - 1 ? '🎁' : '✦') + '</span>';
+          }).join('') + '</div>' +
+          (s.rewards ? '<p class="tb-reward">Подарок ждёт: ' + esc(L.reward) + '. Покажите этот экран официанту.</p>' +
+                       '<button type="button" class="btn btn-ghost" data-reward="' + esc(id) + '">Официант: подарок выдан</button>'
+                     : '<p class="gx-muted">Каждый ' + L.every + '-й визит — ' + esc(L.reward) + '.</p>') +
+        '</div>';
+      }).join('');
+    }
+    host.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-reward]');
+      if (!b) return;
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Точно выдан? Нажмите ещё раз'; return; }
+      TableService.useReward(b.dataset.reward); render();
+    });
+
     function render() {
+      var loyal = loyaltyHtml();
       var list = GuestDevice.bookings().filter(function (b) { return venues[b.venueId]; });
       if (!list.length) {
-        host.innerHTML = '<div class="gx-card"><div class="gx-icon">✦</div><h1>Пока пусто</h1>' +
+        host.innerHTML = loyal + '<div class="gx-card"><div class="gx-icon">✦</div><h1>Пока пусто</h1>' +
           '<p class="gx-muted">Здесь появятся брони, которые вы сделаете с этого телефона. ' +
           'Подтвердить, отменить или позвать друзей можно будет в одно нажатие.</p>' +
           '<a class="btn" href="index.html#venuesHead">Выбрать заведение</a></div>';
@@ -99,7 +126,7 @@
       })).then(function (pairs) {
         var fresh = {};
         pairs.forEach(function (p) { fresh[p[0]] = p[1]; });
-        var html = '';
+        var html = loyal ? '<h2 class="my-h">Карты гостя</h2>' + loyal : '';
         if (upcoming.length) html += '<h2 class="my-h">Впереди</h2>' + upcoming.map(function (i) { return cardHtml(i, fresh[i.id]); }).join('');
         else html += '<div class="gx-card"><p class="gx-muted">Предстоящих броней нет.</p><a class="btn" href="index.html#venuesHead">Забронировать стол</a></div>';
         if (past.length) html += '<h2 class="my-h">Прошедшие</h2>' + past.map(function (i) { return cardHtml(i, fresh[i.id]); }).join('');
