@@ -110,6 +110,9 @@ await check('отчёт: код кнопки для сайта и предпро
   assert((await p.inputValue('.rp-widget textarea')).includes('widget.js" data-venue="circus"'), 'код кнопки');
   await p.click('#rpWidgetTry'); await p.waitForSelector('#oryn-book-btn');
   assert(!p.errors.length, p.errors[0]);
+  await p.context().close();
+});
+
 console.log('Приложение без интернета (PWA)');
 await check('после первого визита главная и страница заведения открываются без сети, личные ссылки не сохраняются', async () => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
@@ -128,6 +131,8 @@ await check('после первого визита главная и стран
   assert(/Нет интернета/.test(await p.evaluate(() => document.body.innerText)), 'личная ссылка взята из копии');
   await p.goto(BASE + 'group.html?x=1'); await p.waitForTimeout(400);
   await ctx.close();
+});
+
 console.log('Узкий телефон (320 px): страница не уезжает вбок');
 for (const url of PAGES) await check('320 px ' + url, async () => {
   const p = await page({ viewport: { width: 320, height: 640 } }); await open(p, url);
