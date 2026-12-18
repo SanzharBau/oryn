@@ -3,16 +3,17 @@
    - Страницы и скрипты: сначала сеть, при обрыве — последняя сохранённая
      копия, иначе страница «Нет интернета». Так новая версия сайта всегда
      приходит сразу, а старая копия нужна только без связи.
-   - Шрифты, картинки, значки: из копии (меняются редко).
+   - Шрифты, картинки, значки: сразу из копии, а в фоне копия обновляется
+     (новое фото под тем же именем появится со следующего открытия).
    - Чужие сервера (база, карты, защита от ботов) не трогаем вообще:
      брони и заказы никогда не берутся из копии.
    - Личные ссылки гостя (booking.html, review.html) не сохраняем.
    При изменении списка SHELL поднимите номер версии.
    ============================================================================ */
-var VERSION = 'oryn-v1';
+var VERSION = 'oryn-v2';
 var SHELL = ['./', 'index.html', 'my.html', 'offline.html', 'styles.css', 'app.js', 'venues.js', 'i18n.js',
   'fonts/fonts.css', 'icons/icon-192.png', 'icons/favicon.svg'];
-var NO_STORE = /\/(booking|review)\.html$/;
+var NO_STORE = /\/(booking|review|gift|table|hostess|guests|reports|owner|kitchen|waiter|preorders)\.html$/;
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
@@ -42,7 +43,9 @@ self.addEventListener('fetch', function (e) {
   var isStatic = /\.(woff2|png|jpg|jpeg|svg|webp)$/.test(url.pathname);
   if (isStatic) {
     e.respondWith(caches.match(req).then(function (hit) {
-      return hit || fetch(req).then(function (res) { return put(req, res); });
+      var fresh = fetch(req).then(function (res) { return put(req, res); });
+      if (hit) { e.waitUntil(fresh.catch(function () {})); return hit; }
+      return fresh;
     }));
     return;
   }
