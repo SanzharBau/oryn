@@ -22,7 +22,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 let failed = 0;
 const ok = (name) => console.log('  ✓ ' + name);
 const bad = (name, why) => { failed++; console.log('  ✗ ' + name + (why ? '  →  ' + why : '')); };
-async function check(name, fn) { try { await fn(); ok(name); } catch (e) { bad(name, String(e.message || e).split('\n')[0]); } }
+async function check(name, fn) { if (process.env.ONLY && !name.includes(process.env.ONLY)) return; try { await fn(); ok(name); } catch (e) { bad(name, String(e.message || e).split('\n')[0]); } }
 const assert = (cond, msg) => { if (!cond) throw new Error(msg || 'assert'); };
 
 /* --- 1. Статические проверки: синтаксис скриптов, ссылки на файлы, шрифты --- */
@@ -72,6 +72,7 @@ async function page(opts = {}) {
   const p = await ctx.newPage();
   p.errors = []; p.external = [];
   p.on('pageerror', (e) => p.errors.push(e.message));
+  p.on('response', (r) => { if (r.status() === 401) p.errors.push('401 ' + r.url()); });
   p.on('console', (m) => { if (m.type() === 'error' && !/favicon|404/.test(m.text())) p.errors.push(m.text()); });
   p.on('request', (r) => { if (!r.url().startsWith(BASE) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) p.external.push(r.url()); });
   return p;
@@ -82,7 +83,7 @@ console.log('Страницы открываются без ошибок');
 const PAGES = ['index.html', 'venue.html?id=circus', 'venue.html?id=doner', 'menu.html?id=circus', 'menu.html?id=doner', 'events.html',
   'group.html', 'partners.html', 'privacy.html', 'my.html', 'banquet.html?id=circus', 'hostess.html?id=circus', 'guests.html?id=circus',
   'owner.html?id=circus', 'kitchen.html?id=circus', 'reports.html?id=circus', 'booking.html?id=circus&b=nope',
-  'table.html?id=circus&t=Д5', 'waiter.html?id=circus', 'gift.html?id=circus', 'menu-edit.html?id=circus'];
+  'table.html?id=circus&t=Д5', 'waiter.html?id=circus', 'gift.html?id=circus', 'menu-edit.html?id=circus', 'hall-edit.html?id=circus'];
 for (const url of PAGES) await check(url, async () => {
   const p = await page(); await open(p, url);
   assert(!p.errors.length, p.errors[0]);
@@ -414,6 +415,7 @@ function fakeTableDb() {
     const json = (x, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(x) });
     if (u.includes('/auth/v1/token')) return json({ access_token: 'a', refresh_token: 'b', expires_in: 3600, user: { email: 'x@y.z' } });
     if (u.includes('/rest/v1/staff')) return json([{ role: db.role || 'hostess' }]);
+    if (u.includes('/rest/v1/bookings')) return json([]);
     const fn = (u.match(/\/rest\/v1\/rpc\/(\w+)/) || [])[1];
     if (!fn) return json([]);
     const body = req.postData() ? JSON.parse(req.postData()) : {};
@@ -438,11 +440,18 @@ function fakeTableDb() {
       return json({ closed: db.closed[body.p_table] || 0, orders: db.orders.filter((o) => o.table === body.p_table), calls: db.calls.filter((c) => c.table === body.p_table) });
     }
     if (fn === 'venue_menu_get') return json(db.menu || null);
+    if (fn === 'busy_slots') return json([]);
+    if (fn === 'booking_pace_get') return json(null);
+    if (fn === 'venue_hall_get') return json(db.hall || null);
+    if (fn === 'track_visit') { (db.visits = db.visits || []).push(body); return json(null); }
     if (fn === 'preorder_settings_get') return json({});
     if (fn === 'preorder_slots') return json([]);
     if (!staffCall) return r.fulfill({ status: 401, contentType: 'application/json', body: '{"message":"forbidden"}' });
     if (fn === 'venue_menu_put') { db.menuPuts = (db.menuPuts || 0) + 1; db.menu = body.p; return json({ dishes: 1 }); }
     if (fn === 'venue_menu_reset') { db.menu = null; return json(null); }
+    if (fn === 'venue_hall_put') { db.hallPuts = (db.hallPuts || 0) + 1; db.hall = body.p; return json({ tables: body.p.length, orphaned: 0 }); }
+    if (fn === 'venue_hall_reset') { db.hall = null; return json(null); }
+    if (fn === 'visit_stats') return json([{ day: new Date().toISOString().slice(0, 10), page: 'hall', n: 7 }]);
     if (fn === 'table_staff_list') return json({ orders: db.orders, calls: db.calls, closed: db.closed });
     if (fn === 'table_staff_put') {
       const q = body.p;
@@ -592,6 +601,100 @@ await check('рабочий режим: базе отказ (повтор наз
   assert((await m.inputValue('.me-dish >> nth=0 >> .me-price')) === '5000', 'правка пропала');
   const own = m.errors.filter((e) => !/status of 400/.test(e)); assert(!own.length, own[0]);
   await m.context().close();
+});
+
+console.log('Фото блюд, план зала, статистика, главная без заглушек');
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+await check('демо: фото блюда загружается, сжимается и видно гостю на меню', async () => {
+  const p = await page(); await open(p, 'menu-edit.html?id=circus');
+  await p.setInputFiles('.me-dish >> nth=0 >> [data-photo]', { name: 'dish.png', mimeType: 'image/png', buffer: PNG });
+  await p.waitForSelector('.me-dish >> nth=0 >> img.me-thumb');
+  const src = await p.getAttribute('.me-dish >> nth=0 >> img.me-thumb', 'src');
+  assert(/^data:image\/jpeg;base64,/.test(src) && src.length < 70000, 'фото не сжалось в JPEG');
+  await p.click('#meSave'); await p.waitForFunction(() => document.getElementById('meMsg').textContent.includes('Сохранено'));
+  await open(p, 'menu.html?id=circus');
+  assert(await p.evaluate(() => [...document.querySelectorAll('#menuRoot [style*="data:image/jpeg"], #menuRoot img[src^="data:image/jpeg"]')].length > 0), 'фото не видно на меню');
+  await open(p, 'menu-edit.html?id=circus');
+  await p.click('#meReset'); await p.click('#meReset');
+  await p.waitForFunction(() => document.getElementById('meMsg').textContent.includes('возвращено'));
+  await p.context().close();
+});
+await check('демо: плохой файл вместо фото отклоняется понятным текстом', async () => {
+  const p = await page(); await open(p, 'menu-edit.html?id=circus');
+  await p.setInputFiles('.me-dish >> nth=0 >> [data-photo]', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('привет') });
+  await p.waitForFunction(() => /картинка/.test(document.getElementById('meMsg').textContent));
+  await p.context().close();
+});
+await check('демо: редактор плана — добавить стол, передвинуть, сохранить → на карте гостя → вернуть', async () => {
+  const p = await page(); await open(p, 'hall-edit.html?id=circus');
+  assert(await p.isDisabled('#heSave'), 'сохранить активно без правок');
+  const n0 = (await p.$$('#hePlan .fp-table')).length;
+  await p.click('#heAdd');
+  assert((await p.$$('#hePlan .fp-table')).length === n0 + 1, 'стол не добавился');
+  const id = await p.inputValue('#heSide [data-f="id"]');
+  const box = await p.locator('#hePlan .fp-table[data-id="' + id + '"]').boundingBox();
+  await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await p.mouse.down();
+  await p.mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2 - 60, { steps: 6 }); await p.mouse.up();
+  await p.fill('#heSide [data-f="seats"]', '6'); await p.dispatchEvent('#heSide [data-f="seats"]', 'change');
+  await p.click('#heSave'); await p.waitForFunction(() => document.getElementById('heMsg').textContent.includes('Сохранено'));
+  await open(p, 'venue.html?id=circus');
+  assert(await p.evaluate((i) => !!document.querySelector('.fp-table[data-id="' + i + '"]'), id), 'нового стола нет на карте гостя');
+  await open(p, 'hall-edit.html?id=circus');
+  assert((await p.$$('#hePlan .fp-table')).length === n0 + 1, 'стол пропал после перезагрузки');
+  await p.click('#heReset'); await p.click('#heReset');
+  await p.waitForFunction(() => document.getElementById('heMsg').textContent.includes('возвращён'));
+  assert((await p.$$('#hePlan .fp-table')).length === n0, 'после «вернуть» стол остался');
+  assert(!p.errors.length, p.errors[0]); await p.context().close();
+});
+await check('редактор плана: повтор номера не сохраняется, удаление просит подтверждения', async () => {
+  const p = await page(); await open(p, 'hall-edit.html?id=circus');
+  const n0 = (await p.$$('#hePlan .fp-table')).length;
+  await p.click('#heAdd');
+  await p.fill('#heSide [data-f="id"]', 'Д1'); await p.dispatchEvent('#heSide [data-f="id"]', 'change');
+  assert((await p.textContent('#heMsg')).includes('уже есть'), 'нет отказа по повтору номера');
+  await p.click('#heSide [data-act="del"]');
+  assert((await p.$$('#hePlan .fp-table')).length === n0 + 1, 'стол удалился без подтверждения');
+  await p.click('#heSide [data-act="del"]');
+  assert((await p.$$('#hePlan .fp-table')).length === n0, 'стол не удалился после подтверждения');
+  await p.context().close();
+});
+await check('рабочий режим: менеджер сохраняет план в базу, гость без входа видит новый стол', async () => {
+  const db = fakeTableDb(); db.role = 'manager'; const m = await liveCtx(db, true), g = await liveCtx(db, false);
+  await m.open('hall-edit.html?id=circus');
+  await m.click('#heAdd'); const id = await m.inputValue('#heSide [data-f="id"]'); await m.click('#heSave');
+  await m.waitForFunction(() => document.getElementById('heMsg').textContent.includes('Сохранено'));
+  assert(db.hallPuts === 1 && JSON.stringify(db.hall).includes(id), 'план не ушёл в базу');
+  await g.goto(BASE + 'venue.html?id=circus');
+  await g.waitForFunction((i) => !!document.querySelector('.fp-table[data-id="' + i + '"]'), id, { timeout: 8000 });
+  assert(!m.errors.length && !g.errors.length, m.errors[0] || g.errors[0]);
+  await m.context().close(); await g.context().close();
+});
+await check('посещения: гость открыл страницу — счётчик растёт, в отчёте владельца есть блок', async () => {
+  const p = await page(); await open(p, 'venue.html?id=circus'); await open(p, 'menu.html?id=circus');
+  const v = await p.evaluate(() => JSON.parse(localStorage.getItem('oryn.visits.circus') || '{}'));
+  const day = Object.keys(v)[0];
+  assert(day && v[day].hall === 1 && v[day].menu === 1, 'счётчик не записался: ' + JSON.stringify(v));
+  await open(p, 'venue.html?id=circus');
+  assert(JSON.parse(await p.evaluate(() => localStorage.getItem('oryn.visits.circus')))[day].hall === 1, 'один гость посчитан дважды');
+  await open(p, 'reports.html?id=circus');
+  assert((await p.textContent('#rpPane')).includes('Посещения сайта'), 'нет блока посещений');
+  assert(!p.errors.length, p.errors[0]); await p.context().close();
+});
+await check('посещения: рабочий режим шлёт один счётчик на страницу без личных данных', async () => {
+  const db = fakeTableDb(); const g = await liveCtx(db, false);
+  await g.open('venue.html?id=circus'); await g.open('venue.html?id=circus');
+  await g.waitForTimeout(600);
+  const mine = (db.visits || []).filter((x) => x.p_page === 'hall');
+  assert(mine.length === 1, 'запросов счётчика: ' + mine.length);
+  assert(Object.keys(mine[0]).sort().join() === 'p_page,p_venue', 'в счётчик ушло лишнее: ' + Object.keys(mine[0]));
+  await g.context().close();
+});
+await check('главная: нет придуманных статей, нет ссылки «Новости»', async () => {
+  const p = await page(); await open(p, 'index.html');
+  assert(!(await p.isVisible('#articlesHost')), 'блок статей показан');
+  assert(!(await p.textContent('body')).includes('Как живая карта зала меняет поведение'), 'старая статья на месте');
+  assert(!(await p.$$eval('a', (as) => as.some((a) => /articlesHead/.test(a.getAttribute('href') || '')))), 'ссылка на статьи осталась');
+  await p.context().close();
 });
 
 await check('ни одного запроса к чужим серверам (кроме базы и карт)', async () => {

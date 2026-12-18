@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">   <!-- служебная страница: не показывать в поиске -->
+  <meta name="theme-color" content="#0C1E30">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-title" content="Orын">
+  <title>Редактор плана зала</title>
+  <link rel="preload" href="fonts/jost-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="fonts/fonts.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="kds-body">
+  <!-- ==========================================================================
+       РЕДАКТОР ПЛАНА ЗАЛА (для владельца и менеджера кафе)
+       --------------------------------------------------------------------------
+       Столы: перетащить на новое место, число мест, форма, зона, метки, номер;
+       добавить и убрать. Стены, окна, бар и кухня берутся из venues.js: их
+       пока рисуем мы при подключении.
+       Сохранить — и гость сразу видит новый план. Демо: правки в этом браузере.
+       ========================================================================== -->
+  <header class="kds-head">
+    <a class="kds-back" id="heBack" href="owner.html">&larr; Кабинет</a>
+    <div class="kds-title"><b>План зала</b><span id="heVenue"></span></div>
+    <div class="kds-clock"><b id="heCount">0</b><span id="heSeats">мест</span></div>
+  </header>
+
+  <main class="he">
+    <p class="me-intro" id="heIntro"></p>
+    <div class="he-grid">
+      <div class="he-plan" id="hePlan"></div>
+      <aside class="he-side" id="heSide" aria-live="polite"></aside>
+    </div>
+    <div class="he-actions">
+      <button type="button" class="btn btn-ghost btn-small" id="heAdd">+ Добавить стол</button>
+    </div>
+  </main>
+
+  <div class="me-bar" id="heBar">
+    <div class="me-bar-msg" id="heMsg" aria-live="polite">Изменений нет</div>
+    <button type="button" class="btn btn-ghost btn-small" id="heReset">Вернуть как было</button>
+    <a class="btn btn-ghost btn-small" id="heView" href="venue.html" target="_blank" rel="noopener">Как видят гости</a>
+    <button type="button" class="btn btn-coral" id="heSave" disabled>Сохранить</button>
+  </div>
+
+  <script src="venues.js"></script>
+  <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="bookings-store.js"></script>
+  <script src="floorplan.js"></script>
+  <script src="staff-gate.js" data-staff-gate="owner"></script>
+  <script>
+    applyTheme(platform.theme);
+    var venue = getVenue();
+    document.getElementById('heVenue').textContent = venue.name;
+    document.getElementById('heBack').href = 'owner.html?id=' + encodeURIComponent(venue.id);
+    document.getElementById('heView').href = 'venue.html?id=' + encodeURIComponent(venue.id);
+    document.title = 'План зала — ' + venue.name;
+
+    var LIVE = typeof OrynStore !== 'undefined' && OrynStore.live;
+    document.getElementById('heIntro').textContent = LIVE
+      ? 'Перетащите стол на новое место, справа измените места, форму и номер. Гости видят новый план сразу после «Сохранить».'
+      : 'Демо: правки хранятся в этом браузере, посмотреть их можно кнопкой «Как видят гости». В рабочем режиме план сохраняется в базе.';
+
+    if (!hasHall(venue)) {
+      document.querySelector('.he').innerHTML = '<p class="kds-empty">У этого заведения нет зала со столами: оно работает только на вынос.</p>';
+      document.getElementById('heBar').hidden = true;
+    } else {
+      (function () {
+        var hall = venue.hall;
+        var tables = JSON.parse(JSON.stringify(hall.tables));
+        var selected = tables.length ? tables[0].id : null;
+        var dirty = false, saving = false, removedAsk = null;
+        var SHAPES = [['round', 'Круглый'], ['square', 'Квадратный'], ['rect', 'Прямоугольный'], ['booth', 'Диван'], ['stool', 'Барный стул']];
+        var ZONES = [], seen = {};
+        (hall.areas || []).forEach(function (a) { if (!seen[a.zone]) { seen[a.zone] = 1; ZONES.push([a.zone, a.name]); } });
+        if (!seen.other) ZONES.push(['other', 'Основной зал']);
+
+        function setDirty(v) { dirty = v; document.getElementById('heSave').disabled = !v || saving; setMsg(v ? 'Есть несохранённые изменения' : 'Изменений нет', v ? 'warn' : ''); }
+        function setMsg(text, cls) { var el = document.getElementById('heMsg'); el.textContent = text; el.className = 'me-bar-msg' + (cls ? ' ' + cls : ''); }
+        function byId(id) { return tables.filter(function (t) { return t.id === id; })[0]; }
+        function snap(v) { return Math.round(v / 5) * 5; }
+        function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+        function problems() {
+          var out = [], ids = {};
+          tables.forEach(function (t) {
+            var id = String(t.id).trim();
+            if (!id) out.push('У стола нет номера');
+            else if (id.length > 12) out.push('Номер «' + id + '» длиннее 12 знаков');
+            else if (ids[id]) out.push('Номер «' + id + '» повторяется');
+            ids[id] = true;
+          });
+          if (!tables.length) out.push('В зале нет ни одного стола');
+          return out;
+        }
+
+        function drawPlan() {
+          var host = document.getElementById('hePlan');
+          var h = Object.assign({}, hall, { tables: tables });
+          var root = Floorplan.render(host, h, {
+            state: function () { return { cls: 'free' }; },
+            selectedId: selected,
+            ariaLabel: function (t) { return 'Стол ' + t.id + ', ' + t.seats + ' мест'; }
+          });
+          root.classList.add('he-svg');
+          root.querySelectorAll('.fp-table').forEach(function (g) {
+            g.classList.add('he-drag');
+            g.addEventListener('pointerdown', function (e) { startDrag(e, g, root); });
+          });
+        }
+
+        function startDrag(e, g, root) {
+          var t = byId(g.getAttribute('data-id')); if (!t) return;
+          e.preventDefault();
+          var pt = root.createSVGPoint();
+          function at(ev) { pt.x = ev.clientX; pt.y = ev.clientY; return pt.matrixTransform(root.getScreenCTM().inverse()); }
+          var start = at(e), ox = t.x, oy = t.y, moved = false;
+          try { g.setPointerCapture(e.pointerId); } catch (x) {}
+          function move(ev) {
+            var p = at(ev), dx = p.x - start.x, dy = p.y - start.y;
+            if (!moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+            moved = true;
+            t.x = clamp(snap(ox + dx), 15, hall.width - 15);
+            t.y = clamp(snap(oy + dy), 15, hall.height - 15);
+            g.setAttribute('transform', 'translate(' + t.x + ' ' + t.y + ')' + (t.rot ? ' rotate(' + t.rot + ')' : ''));
+          }
+          function up() {
+            g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up);
+            if (moved) setDirty(true);
+            if (selected !== t.id || moved) { selected = t.id; drawPlan(); drawSide(); }
+          }
+          g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
+        }
+
+        function drawSide() {
+          var t = byId(selected), box = document.getElementById('heSide');
+          var seats = tables.reduce(function (n, x) { return n + (Number(x.seats) || 0); }, 0);
+          document.getElementById('heCount').textContent = tables.length;
+          document.getElementById('heSeats').textContent = 'столов · ' + seats + ' мест';
+          if (!t) { box.innerHTML = '<p class="kds-empty">Нажмите на стол на плане, чтобы изменить его.</p>'; return; }
+          box.innerHTML =
+            '<h2 class="kds-col-title">Стол ' + esc(t.id) + '</h2>' +
+            '<label class="me-lbl">Номер (до 12 знаков)<input type="text" data-f="id" value="' + esc(t.id) + '" maxlength="12"></label>' +
+            '<label class="me-lbl">Мест<input type="number" data-f="seats" min="1" max="30" inputmode="numeric" value="' + esc(t.seats) + '"></label>' +
+            '<label class="me-lbl">Форма<select data-f="shape">' + SHAPES.map(function (s) { return '<option value="' + s[0] + '"' + (s[0] === t.shape ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select></label>' +
+            '<label class="me-lbl">Зона (для фильтра гостя)<select data-f="zone">' + ZONES.map(function (z) { return '<option value="' + esc(z[0]) + '"' + (z[0] === (t.zone || 'other') ? ' selected' : '') + '>' + esc(z[1]) + '</option>'; }).join('') + '</select></label>' +
+            '<label class="me-lbl">Чем хорош стол, через запятую<input type="text" data-f="tags" value="' + esc((t.tags || []).join(', ')) + '" placeholder="у окна, тихо"></label>' +
+            '<p class="me-hint">Перетащите стол на плане, чтобы передвинуть.</p>' +
+            '<div class="he-btns"><button type="button" class="btn btn-ghost btn-small" data-act="dup">Копия</button>' +
+            '<button type="button" class="btn btn-ghost btn-small bad" data-act="del">Убрать стол</button></div>';
+        }
+
+        document.getElementById('heSide').addEventListener('change', function (e) {
+          var el = e.target, f = el.getAttribute('data-f'), t = byId(selected); if (!f || !t) return;
+          if (f === 'id') {
+            var v = el.value.trim();
+            if (!v) { el.value = t.id; return; }
+            if (byId(v) && v !== t.id) { setMsg('Номер «' + v + '» уже есть', 'bad'); el.value = t.id; return; }
+            t.id = v; selected = v;
+          } else if (f === 'seats') {
+            t.seats = clamp(Math.round(Number(el.value)) || 1, 1, 30); delete t.sides;
+          } else if (f === 'shape') {
+            t.shape = el.value; delete t.sides; delete t.w; delete t.h;
+            if (t.shape === 'booth') t.sofa = t.sofa || 'top'; else { delete t.sofa; delete t.sofaSeats; }
+          } else if (f === 'zone') {
+            t.zone = el.value;
+            var z = ZONES.filter(function (x) { return x[0] === el.value; })[0];
+            if (z) t.view = z[1];
+          } else if (f === 'tags') {
+            var list = el.value.split(',').map(function (s) { return s.trim().slice(0, 30); }).filter(Boolean).slice(0, 8);
+            if (list.length) t.tags = list; else delete t.tags;
+          }
+          setDirty(true); drawPlan(); drawSide();
+        });
+        document.getElementById('heSide').addEventListener('click', function (e) {
+          var b = e.target.closest('[data-act]'); if (!b) return;
+          var t = byId(selected); if (!t) return;
+          if (b.getAttribute('data-act') === 'dup') { addTable(t); return; }
+          if (b.getAttribute('data-act') === 'del') {
+            if (b.getAttribute('data-sure') !== '1') {
+              b.setAttribute('data-sure', '1'); b.textContent = 'Точно убрать?';
+              setTimeout(function () { b.setAttribute('data-sure', ''); b.textContent = 'Убрать стол'; }, 4000); return;
+            }
+            var i = tables.indexOf(t); tables.splice(i, 1);
+            selected = tables.length ? tables[Math.min(i, tables.length - 1)].id : null;
+            setDirty(true); drawPlan(); drawSide();
+          }
+        });
+
+        function nextId() {
+          var n = tables.length + 1; while (byId('С' + n)) n++; return 'С' + n;
+        }
+        function addTable(from) {
+          var t = from ? JSON.parse(JSON.stringify(from)) : { seats: 4, shape: 'round', zone: 'other', view: 'Основной зал' };
+          t.id = nextId(); t.status = 'free'; delete t.minutes;
+          var step = 0;
+          if (from) { t.x = from.x + 40; t.y = from.y + 40; } else { t.x = Math.round(hall.width / 2); t.y = Math.round(hall.height / 2); }
+          t.x = clamp(snap(t.x), 15, hall.width - 15); t.y = clamp(snap(t.y), 15, hall.height - 15);
+          tables.push(t); selected = t.id; setDirty(true); drawPlan(); drawSide();
+          setMsg('Стол ' + t.id + ' добавлен: перетащите его на место', 'warn');
+        }
+        document.getElementById('heAdd').addEventListener('click', function () { addTable(null); });
+
+        var REFUSALS = {
+          oryn_duplicate_table: 'Номера столов не должны повторяться',
+          oryn_bad_table_id: 'У каждого стола нужен номер до 12 знаков',
+          oryn_bad_seats: 'Мест у стола: от 1 до 30',
+          oryn_bad_shape: 'Такая форма стола не поддерживается',
+          oryn_bad_position: 'Стол стоит за краем зала',
+          oryn_bad_hall: 'В зале должен быть хотя бы один стол',
+          oryn_hall_too_big: 'План слишком большой',
+          forbidden: 'Менять план зала может только владелец или менеджер'
+        };
+        function refusalText(e) {
+          var m = /oryn_\w+|forbidden/.exec(String(e && e.message || ''));
+          return m && REFUSALS[m[0]] ? REFUSALS[m[0]] : 'Не удалось сохранить: нет связи с базой. Правки не потеряны, попробуйте ещё раз.';
+        }
+
+        /* Какие будущие брони стоят на столах, которые убрали */
+        function orphans() {
+          var ids = {}; tables.forEach(function (t) { ids[t.id] = 1; });
+          var from = todayISO(), to = (function () { var d = new Date(); d.setDate(d.getDate() + 365); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })();
+          return OrynStore.listRange(venue.id, from, to).then(function (rows) {
+            return rows.filter(function (b) { return b.tableId && !ids[b.tableId] && (b.status === 'new' || b.status === 'confirmed'); });
+          }).catch(function () { return []; });
+        }
+
+        document.getElementById('heSave').addEventListener('click', function () {
+          var bad = problems();
+          if (bad.length) { setMsg(bad[0] + (bad.length > 1 ? ' (и ещё ' + (bad.length - 1) + ')' : ''), 'bad'); return; }
+          var out = JSON.parse(JSON.stringify(tables));
+          out.forEach(function (t) { t.id = String(t.id).trim(); });
+          orphans().then(function (lost) {
+            if (lost.length && removedAsk !== lost.length) {
+              removedAsk = lost.length;
+              setMsg('На убранные столы есть брони (' + lost.length + '): ' + lost.slice(0, 3).map(function (b) { return b.tableId + ' ' + b.date.slice(5) + ' ' + b.time; }).join(', ') + '. Нажмите «Сохранить» ещё раз, гостей пересадит хостес.', 'warn');
+              return null;
+            }
+            saving = true; document.getElementById('heSave').disabled = true; setMsg('Сохраняю…', '');
+            var job = LIVE ? OrynStore.rpcUser('venue_hall_put', { p_venue: venue.id, p: out }) : Promise.resolve();
+            return job.then(function () {
+              HallOverride.save(venue.id, out);
+              tables = JSON.parse(JSON.stringify(out)); removedAsk = null;
+              saving = false; setDirty(false); setMsg('Сохранено. Гости видят новый план.', 'ok'); drawPlan(); drawSide();
+            });
+          }).catch(function (e) { saving = false; document.getElementById('heSave').disabled = false; setMsg(refusalText(e), 'bad'); });
+        });
+        document.getElementById('heReset').addEventListener('click', function () {
+          var b = this;
+          if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Точно вернуть?'; setTimeout(function () { b.dataset.sure = ''; b.textContent = 'Вернуть как было'; }, 4000); return; }
+          b.dataset.sure = ''; b.textContent = 'Вернуть как было';
+          var job = LIVE ? OrynStore.rpcUser('venue_hall_reset', { p_venue: venue.id }) : Promise.resolve();
+          job.then(function () {
+            HallOverride.reset(venue.id);
+            tables = JSON.parse(JSON.stringify(venue.hallDefault || hall.tables));
+            selected = tables.length ? tables[0].id : null;
+            setDirty(false); setMsg('План возвращён к исходному', 'ok'); drawPlan(); drawSide();
+          }).catch(function (e) { setMsg(refusalText(e), 'bad'); });
+        });
+        window.addEventListener('beforeunload', function (e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+        drawPlan(); drawSide();
+      })();
+    }
+  </script>
+</body>
+</html>

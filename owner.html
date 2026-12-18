@@ -44,6 +44,7 @@
         <!-- Заказы со столов по QR, вызовы, счета, сертификаты -->
         <!-- Цены, стоп-лист, новые блюда -->
         <a class="btn btn-ghost" id="menuEditLink" href="menu-edit.html">Редактор меню</a>
+        <a class="btn btn-ghost" id="hallEditLink" href="hall-edit.html">Редактор плана зала</a>
         <a class="btn btn-ghost" id="waiterLink" href="waiter.html" hidden>Экран официанта и QR на столы</a>
         <!-- Для фастфуда: экран кассы/кухни с предзаказами «ко времени» -->
         <a class="btn" id="preorderLink" href="preorders.html" hidden>Экран предзаказов</a>
@@ -143,6 +144,7 @@
     document.getElementById('hostessLink').href = pageUrl('hostess', venue.id);
     document.getElementById('reportsLink').href = pageUrl('reports', venue.id);
     document.getElementById('menuEditLink').href = pageUrl('menu-edit', venue.id);
+    var hl = document.getElementById('hallEditLink'); hl.href = pageUrl('hall-edit', venue.id); if (!hasHall(venue)) hl.hidden = true;
     if (venue.dineIn || venue.gift) { var wl = document.getElementById('waiterLink'); wl.href = pageUrl('waiter', venue.id); wl.hidden = false; }
     /* У фастфуда без зала броней нет — вместо хостес у него экран предзаказов */
     if (!hasHall(venue)) { document.getElementById('hostessLink').hidden = true; document.getElementById('reportsLink').hidden = true; }

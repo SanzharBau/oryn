@@ -69,6 +69,7 @@
 
   <script src="venues.js"></script>
   <script src="app.js"></script>
+  <script src="visits.js"></script>
   <script src="config.js"></script>
   <script src="bookings-store.js"></script>
   <script src="vendor/qrcode.js"></script>
@@ -80,7 +81,7 @@
 
     var TABS = [['report', 'Отчёт'], ['links', 'Ссылки и QR'], ['log', 'Журнал действий']];
     var PERIODS = [[7, '7 дней'], [30, '30 дней'], [90, '90 дней']];
-    var state = { tab: (location.hash || '#report').slice(1), days: 30, bookings: [], feedback: [], log: null, role: 'hostess' };
+    var state = { tab: (location.hash || '#report').slice(1), days: 30, bookings: [], feedback: [], log: null, role: 'hostess', visits: [] };
     if (!TABS.some(function (t) { return t[0] === state.tab; })) state.tab = 'report';
 
     var toastTimer;
@@ -208,6 +209,33 @@
       return many;
     }
 
+    /* Посещения сайта: счётчики без личных данных (visits.js). Воронка: страница → форма → заявка */
+    function visitsBlock(r) {
+      var sum = { hall: 0, menu: 0, banquet: 0, form: 0 };
+      state.visits.forEach(function (v) { if (v.day >= r.from && v.day <= r.to && sum[v.page] != null) sum[v.page] += v.n; });
+      var site = r.real.filter(function (b) { return b.source === 'site'; }).length;
+      if (!sum.hall && !sum.menu && !sum.form) {
+        return '<section class="rp-block"><h2 class="kds-col-title">Посещения сайта</h2><p class="kds-empty">Счётчики появятся, когда гости начнут открывать страницу заведения.</p></section>';
+      }
+      var steps = [
+        ['Открыли страницу заведения', sum.hall],
+        ['Посмотрели меню', sum.menu],
+        ['Открыли форму брони', sum.form],
+        ['Отправили заявку с сайта', site]
+      ];
+      var max = Math.max.apply(null, steps.map(function (s) { return s[1]; })) || 1;
+      return '<section class="rp-block"><h2 class="kds-col-title">Посещения сайта</h2>' +
+        steps.map(function (s) {
+          return '<div class="rp-bar"><span>' + s[0] + '</span><span class="track"><span class="fill" style="width:' + Math.max(3, Math.round(s[1] / max * 100)) + '%"></span></span>' +
+            '<span class="num"><b>' + s[1] + '</b></span></div>';
+        }).join('') +
+        '<p class="rp-note">Заявку с сайта отправили ' + pct(site, sum.hall) + '% от числа открытий страницы' +
+          (sum.banquet ? ' · банкеты открывали ' + sum.banquet + ' раз' : '') +
+          '. Считаются только страницы без имён и телефонов; один гость за визит учитывается один раз. ' +
+          (OrynStore.live ? '' : 'В демо цифры придуманы, кроме ваших посещений с этого браузера.') + '</p>' +
+        '</section>';
+    }
+
     function renderReport() {
       var r = compute(), host = document.getElementById('rpPane');
       document.getElementById('rpCount').textContent = r.real.length;
@@ -237,6 +265,8 @@
         ].map(function (k) {
           return '<div class="rp-kpi' + (k[3] ? ' ' + k[3] : '') + '"><span>' + k[0] + '</span><b>' + esc(k[1]) + '</b><small>' + esc(k[2]) + '</small></div>';
         }).join('') + '</div>' +
+
+        visitsBlock(r) +
 
         '<div class="rp-grid">' +
           '<section class="rp-block"><h2 class="kds-col-title">Откуда приходят гости</h2>' +
@@ -457,10 +487,11 @@
         state.role = role;
         return Promise.all([
           OrynStore.listRange(venue.id, daysAgo(400), iso(new Date())),
-          OrynStore.feedbackFor(venue.id, null).catch(function () { return []; })
+          OrynStore.feedbackFor(venue.id, null).catch(function () { return []; }),
+          OrynVisits.stats(venue.id, 400).catch(function () { return []; })
         ]);
       }).then(function (r) {
-        state.bookings = r[0]; state.feedback = r[1]; state.log = null;
+        state.bookings = r[0]; state.feedback = r[1]; state.visits = r[2] || []; state.log = null;
         render();
       }).catch(function (e) {
         if (/войти|Сессия/.test(e.message)) document.getElementById('rpLogin').classList.add('open');
