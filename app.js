@@ -1165,6 +1165,7 @@ function createBookingModal(venue) {
         '</div>' +
         '<div class="dep-note" id="bookingDeposit"></div>' +
         '<div class="offer-note" id="bookingOffer" style="display:none"></div>' +
+        '<div class="pace-note" id="bookingPace" style="display:none"></div>' +
         /* Ловушка для ботов: человек это поле не видит и не заполняет */
         '<div class="hp-field" aria-hidden="true"><label for="bkWebsite">Сайт</label>' +
           '<input type="text" id="bkWebsite" name="website" tabindex="-1" autocomplete="off"></div>' +
@@ -1237,7 +1238,7 @@ function createBookingModal(venue) {
 
   /* Предупреждаем о депозите заранее, пока гость заполняет форму */
   ['bkDate', 'bkTime', 'bkGuests'].forEach(function (id) {
-    document.getElementById(id).addEventListener('change', function () { updateDepositNote(venue); updateOfferNote(venue); });
+    document.getElementById(id).addEventListener('change', function () { updateDepositNote(venue); updateOfferNote(venue); updatePaceNote(venue); });
   });
 }
 
@@ -1249,6 +1250,37 @@ function updateOfferNote(venue) {
         : offerFor(venue, document.getElementById('bkDate').value, document.getElementById('bkTime').value);
   box.innerHTML = o ? '<b>' + esc(o.label) + '</b> ' + esc(o.note || '') : '';
   box.style.display = o ? '' : 'none';
+}
+
+/* Лимит гостей на 15 минут: занятые времена в списке помечаем «нет мест»,
+   а если выбрано именно такое — подсказываем соседнее свободное. */
+var paceSeq = 0;
+function updatePaceNote(venue) {
+  var box = document.getElementById('bookingPace'), sel = document.getElementById('bkTime');
+  if (!box || !sel || typeof OrynStore === 'undefined' || !OrynStore.paceInfo) return;
+  var date = document.getElementById('bkDate').value, guests = Number(document.getElementById('bkGuests').value) || 1;
+  function paceMin(t) { var p = String(t).split(':'); return Number(p[0]) * 60 + Number(p[1]); }
+  var my = ++paceSeq;
+  OrynStore.paceInfo(venue.id, date).then(function (info) {
+    if (my !== paceSeq) return;   // гость уже сменил дату — этот ответ устарел
+    var wait = bookingMode === 'waitlist';
+    Array.prototype.forEach.call(sel.options, function (o) {
+      if (!o.hasAttribute('data-label')) o.setAttribute('data-label', o.textContent);
+      var full = !wait && !OrynStore.paceFits(info, o.value, guests);
+      o.textContent = o.getAttribute('data-label') + (full ? ' — ' + tx('нет мест') : '');
+    });
+    var full = !wait && !OrynStore.paceFits(info, sel.value, guests);
+    if (full) {
+      var alt = Array.prototype.map.call(sel.options, function (o) { return o.value; })
+        .filter(function (t) { return OrynStore.paceFits(info, t, guests); })
+        .sort(function (a, b) { return Math.abs(paceMin(a) - paceMin(sel.value)) - Math.abs(paceMin(b) - paceMin(sel.value)); })[0];
+      box.innerHTML = tx('На это время уже много гостей — кухня не успеет приготовить всем вовремя.') +
+        (alt ? ' <button type="button" class="link-more" data-pace-alt="' + esc(alt) + '">' + tx('Выбрать') + ' ' + esc(alt) + '</button>' : '');
+      var btn = box.querySelector('[data-pace-alt]');
+      if (btn) btn.onclick = function () { sel.value = btn.getAttribute('data-pace-alt'); sel.dispatchEvent(new Event('change')); };
+    }
+    box.style.display = full ? '' : 'none';
+  });
 }
 
 /* Защита формы от ботов и случайных повторов. Настоящие лимиты стоят
@@ -1283,6 +1315,7 @@ function bookingErrorText(err, venue) {
   var tel = venuePhone(venue);
   var call = tel ? ' Позвоните: ' + tel : '';
   if (err && err.code === 'table_taken')  return 'Этот стол только что заняли на это время. Выберите другой стол или время.';
+  if (err && err.code === 'pace_full')    return 'На это время уже много гостей: кухня не успеет приготовить всем вовремя. Выберите время на 15–30 минут раньше или позже.';
   if (err && err.code === 'limit_phone')  return 'С этого номера уже есть несколько заявок на сегодня. Чтобы изменить бронь, свяжитесь с заведением.' + call;
   if (err && err.code === 'limit_venue')  return 'Сейчас очень много заявок. Попробуйте через несколько минут.' + call;
   if (err && err.code === 'no_consent')   return 'Отметьте согласие на обработку персональных данных';
@@ -1382,6 +1415,7 @@ function openBooking(table, preset) {
 
   updateDepositNote(venue);
   updateOfferNote(venue);
+  updatePaceNote(venue);
   document.getElementById('bookingOverlay').classList.add('open');
   document.body.classList.add('no-scroll');
 }
@@ -1396,6 +1430,7 @@ function openWaitlist(preset) {
   document.getElementById('bookingSubmit').textContent = tr('wl.btn');
   document.getElementById('bookingDeposit').style.display = 'none';
   updateOfferNote(getVenue());
+  updatePaceNote(getVenue());
 }
 
 function closeBooking() {
@@ -1489,7 +1524,7 @@ function submitBooking(venue) {
     showError(bookingErrorText(err, venue));
     var fb = document.getElementById('bookingFallback');
     if (fb) fb.innerHTML = bookingFallbackHtml(err, venue, booking);
-    if (err && err.code === 'table_taken' && typeof window.onBookingRejected === 'function') window.onBookingRejected(booking);
+    if (err && (err.code === 'table_taken' || err.code === 'pace_full') && typeof window.onBookingRejected === 'function') window.onBookingRejected(booking);
   }).then(function () {
     submitBtn.disabled = false;
     submitBtn.textContent = bookingMode === 'waitlist' ? tr('wl.btn') : submitText;

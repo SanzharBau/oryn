@@ -312,6 +312,15 @@ var OrynStore = (function () {
 
     if (!LIVE) {
       var list = demoAll();
+      if (booking.source === 'site' && booking.status === 'new' && booking.kind !== 'banquet') {   // банкет согласует менеджер
+        var pc = paceDemoAll()[booking.venueId] || {};
+        var stp = pc.step === 30 ? 30 : 15;
+        var same = list.filter(function (x) { return x.venueId === booking.venueId && x.date === booking.date; });
+        if (!paceFits({ max: Number(pc.max) || 0, step: stp, used: paceUsed(same, stp) }, booking.time, booking.guests)) {
+          var full = new Error('oryn_pace_full'); full.code = 'pace_full';
+          return Promise.reject(full);
+        }
+      }
       list.push(booking);
       demoSave(list);
       demoAudit(booking.venueId, 'booking.create', booking.id,
@@ -343,10 +352,10 @@ var OrynStore = (function () {
   }
 
   /* База отказала в заявке — превращаем ответ в понятный код причины:
-     limit_phone, limit_venue, table_taken, no_consent (см. schema.sql, раздел 9),
+     limit_phone, limit_venue, table_taken, no_consent (см. schema.sql, раздел 9), pace_full (booking-pacing.sql),
      venue_closed, not_human (см. hardening.sql) */
   function guardError(text, status) {
-    var m = /oryn_(limit_phone|limit_venue|table_taken|no_consent|venue_closed|not_human)/.exec(String(text || ''));
+    var m = /oryn_(limit_phone|limit_venue|table_taken|no_consent|venue_closed|not_human|pace_full)/.exec(String(text || ''));
     var err = new Error(text || ('Ошибка ' + status));
     if (m) err.code = m[1];
     return err;
@@ -575,8 +584,64 @@ var OrynStore = (function () {
     return rpc('guest_respond', { p_id: id, p_answer: answer });
   }
 
+  /* ------------------------------------------------------------------------
+     ЛИМИТ ГОСТЕЙ НА 15 МИНУТ (темп посадки, как «pacing» у OpenTable/SevenRooms)
+     Хостес задаёт, сколько гостей кухня и зал примут с одним временем начала
+     (окно 15 или 30 минут). Когда окно заполнено, гость на сайте видит это время
+     как «нет мест», а база не примет заявку (supabase/booking-pacing.sql).
+     Сотрудник может посадить сверх лимита — лимит только для заявок с сайта.
+     Банкеты не считаются (их согласует менеджер). Компания больше лимита
+     проходит в пустое окно — иначе ей не забронировать вовсе.
+     paceInfo → { max, step, used: { '19:00': 12, … } } — без имён и телефонов.
+     ------------------------------------------------------------------------ */
+  var PACE_KEY = 'oryn.pace';
+  function paceDemoAll() { try { return JSON.parse(localStorage.getItem(PACE_KEY)) || {}; } catch (e) { return {}; } }
+  function paceBucket(time, step) {
+    var m = Number(String(time).slice(0, 2)) * 60 + Number(String(time).slice(3, 5));
+    var b = Math.floor(m / step) * step;
+    return String(Math.floor(b / 60)).padStart(2, '0') + ':' + String(b % 60).padStart(2, '0');
+  }
+  function paceUsed(list, step, exceptId) {
+    var used = {};
+    list.forEach(function (b) {
+      if (b.id === exceptId || ACTIVE.indexOf(b.status) === -1 || !/^\d\d:\d\d$/.test(b.time || '')) return;
+      var k = paceBucket(b.time, step);
+      used[k] = (used[k] || 0) + (Number(b.guests) || 0);
+    });
+    return used;
+  }
+  function paceInfo(venueId, date, exceptId) {
+    if (!LIVE) {
+      var cfg = paceDemoAll()[venueId] || {};
+      var step = cfg.step === 30 ? 30 : 15;
+      var list = demoAll().filter(function (b) { return b.venueId === venueId && b.date === date; });
+      return Promise.resolve({ max: Number(cfg.max) || 0, step: step, used: paceUsed(list, step, exceptId) });
+    }
+    return rpc('booking_pace_get', { p_venue: venueId, p_date: date, p_except: exceptId || null })
+      .then(function (r) { return { max: Number(r && r.max) || 0, step: r && r.step === 30 ? 30 : 15, used: (r && r.used) || {} }; })
+      .catch(function () { return { max: 0, step: 15, used: {} }; });   // нет связи — не мешаем, проверит база
+  }
+  function paceSet(venueId, max, step) {
+    max = Math.max(0, Math.min(500, Math.round(Number(max) || 0)));
+    step = step === 30 ? 30 : 15;
+    if (!LIVE) {
+      var all = paceDemoAll(); all[venueId] = { max: max, step: step };
+      localStorage.setItem(PACE_KEY, JSON.stringify(all));
+      demoAudit(venueId, 'pace.set', null, { max: max, step: step });
+      return Promise.resolve({ max: max, step: step });
+    }
+    return userRpc('booking_pace_put', { p_venue: venueId, p_max: max, p_step: step });
+  }
+  /* Поместятся ли guests гостей на time: true, если лимита нет или хватает мест */
+  function paceFits(info, time, guests) {
+    if (!info || !info.max || !time || time === 'now') return true;
+    var used = info.used[paceBucket(time, info.step)] || 0;
+    if (!used) return true;   // большая компания больше лимита: в пустое окно пускаем, иначе ей не забронировать вовсе
+    return used + (Number(guests) || 0) <= info.max;
+  }
+
   /* Перенос брони гостем: новая дата, время, число гостей.
-     Ответ: 'ok' | 'not_found' | 'bad' | 'too_many' | 'table_taken'.
+     Ответ: 'ok' | 'not_found' | 'bad' | 'too_many' | 'table_taken' | 'pace_full'.
      Правила те же, что в supabase/guest-reschedule.sql. */
   function guestReschedule(id, date, time, guests) {
     if (!LIVE) {
@@ -591,13 +656,17 @@ var OrynStore = (function () {
                Math.abs(Number(o.time.slice(0, 2)) * 60 + Number(o.time.slice(3)) - m) < 105;
       });
       if (taken) return Promise.resolve('table_taken');
+      var pc2 = paceDemoAll()[mine.venueId] || {}, st2 = pc2.step === 30 ? 30 : 15;
+      var day = all.filter(function (o) { return o.venueId === mine.venueId && o.date === date; });
+      if (!paceFits({ max: Number(pc2.max) || 0, step: st2, used: paceUsed(day, st2, mine.id) }, time, guests)) return Promise.resolve('pace_full');
       demoAudit(mine.venueId, 'booking.update', mine.id, { when: [mine.date + ' ' + mine.time, date + ' ' + time], actor: 'guest' });
       mine.date = date; mine.time = time; mine.guests = guests; mine.status = 'new';
       mine.guestReply = null; mine.remindedAt = null; mine.reschedules = (mine.reschedules || 0) + 1;
       demoSave(all);
       return Promise.resolve('ok');
     }
-    return rpc('guest_reschedule', { p_id: id, p_date: date, p_time: time, p_guests: guests });
+    return rpc('guest_reschedule', { p_id: id, p_date: date, p_time: time, p_guests: guests })
+      .catch(function (e) { if (/oryn_pace_full/.test(String(e && e.message))) return 'pace_full'; throw e; });
   }
 
   /* Оценка после визита */
@@ -900,6 +969,7 @@ var OrynStore = (function () {
     create: create, busy: busy, list: list, update: update,
     signIn: signIn, signOut: signOut, signedIn: signedIn, userEmail: userEmail,
     onChange: onChange, seedDemo: seedDemo,
+    paceInfo: paceInfo, paceSet: paceSet, paceFits: paceFits, paceBucket: paceBucket,
     guestGet: guestGet, guestRespond: guestRespond, guestReschedule: guestReschedule, sendFeedback: sendFeedback, feedbackFor: feedbackFor,
     phoneKey: phoneKey, guestBook: guestBook, saveGuest: saveGuest, seedHistory: seedHistory
   };

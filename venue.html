@@ -587,10 +587,16 @@
     function loadBusy(date, force) {
       if (typeof OrynStore === 'undefined' || (busyLoading[date] && !force)) return;
       busyLoading[date] = true;
-      OrynStore.busy(venue.id, date).then(function (list) {
-        storeBusy[date] = list;
+      Promise.all([OrynStore.busy(venue.id, date), OrynStore.paceInfo ? OrynStore.paceInfo(venue.id, date) : null]).then(function (r) {
+        storeBusy[date] = r[0];
+        storePace[date] = r[1];
         update();
       });
+    }
+    /* Лимит гостей на 15 минут (хостес задаёт на своём экране): окно заполнено — «нет мест» */
+    var storePace = {};
+    function paceOk(date, time) {
+      return typeof OrynStore === 'undefined' || !OrynStore.paceFits || time === 'now' || OrynStore.paceFits(storePace[date], time, state.guests);
     }
 
     /* Что со столом прямо сейчас. Гости сидят по брони со статусом «пришли» —
@@ -658,7 +664,7 @@
       var isNow = state.time === 'now' && state.date === todayISO();
       if (isNow && live(t).status === 'busy') return { cls: 'busy', badge: live(t).minutes + ' мин', dim: dim };
       if (isNow && live(t).status === 'soon') return { cls: 'soon', badge: '~' + live(t).minutes + ' мин', dim: dim };
-      return { cls: freeAt(t, state.date, slotMin(state.time)) ? 'free' : 'reserved', dim: dim };
+      return { cls: freeAt(t, state.date, slotMin(state.time)) && paceOk(state.date, state.time) ? 'free' : 'reserved', dim: dim };
     }
 
     function availableCount(date, time) {
@@ -707,10 +713,12 @@
       var offersShown = {};
       function nowTime() { var d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
       host.innerHTML = slots.map(function (t) {
-        var n = availableCount(state.date, t);
+        var pace = !paceOk(state.date, t);
+        var n = pace ? 0 : availableCount(state.date, t);
         var offer = n ? offerFor(venue, state.date, t === 'now' ? nowTime() : t) : null;
         if (offer) offersShown[offer.id] = offer;
-        return '<button type="button" class="fp-chip fp-time' + (t === state.time ? ' on' : '') + (n ? '' : ' none') + '" data-time="' + t + '"' +
+        return '<button type="button" class="fp-chip fp-time' + (t === state.time ? ' on' : '') + (n ? '' : ' none') + (pace ? ' pace' : '') + '" data-time="' + t + '"' +
+                 (pace ? ' title="На это время уже много гостей"' : '') +
                  (offer ? ' title="' + esc(offer.label) + '"' : '') + '>' +
                  (t === 'now' ? '<span class="fp-live"></span>Сейчас' : t) +
                  '<small>' + (n ? n + ' ' + plural(n, 'стол', 'стола', 'столов') : 'нет мест') + '</small>' +

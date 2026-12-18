@@ -1,5 +1,10 @@
 /* Словарь английский: целая русская фраза → перевод. См. i18n.js. Тексты заведения (меню, описания) тоже здесь. */
 window.I18N_DICT_DATA = {
+"На это время уже много гостей — кухня не успеет приготовить всем вовремя.": "Lots of guests are already booked for this time — the kitchen won't keep up.",
+"Выбрать": "Choose",
+"На это время уже много гостей: кухня не успеет приготовить всем вовремя. Выберите время на 15–30 минут раньше или позже.": "Lots of guests are already booked for this time, so the kitchen won't keep up. Choose a time 15–30 minutes earlier or later.",
+"На это время уже много гостей. Выберите время на 15–30 минут раньше или позже.": "Lots of guests are already booked for this time. Choose a time 15–30 minutes earlier or later.",
+"На это время уже много гостей": "Lots of guests at this time",
 "Установить приложение": "Install the app",
 "Установить Orын на телефон": "Install Orын on your phone",
 "Как установить на iPhone": "How to install on iPhone",

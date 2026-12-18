@@ -225,6 +225,38 @@ await check('казахский язык: страница «Мои брони»
   await p.context().close();
 });
 
+await check('темп посадки: лимит на 15 минут закрывает время на сайте, хостес видит загрузку', async () => {
+  const p = await page(); await open(p, 'hostess.html?id=circus');
+  await p.waitForSelector('#hsPaceMax');
+  await p.selectOption('#hsPaceMax', '8'); await p.waitForTimeout(300);
+  const day = await p.evaluate(() => addDays(todayISO(), 1));
+  await p.evaluate((d) => Promise.all([
+    OrynStore.create({ venueId: 'circus', date: d, time: '19:00', guests: 4, name: 'Темп 1', phone: '+7 701 555 00 01' }),
+    OrynStore.create({ venueId: 'circus', date: d, time: '19:10', guests: 4, name: 'Темп 2', phone: '+7 701 555 00 02' })]), day);
+  const rej = await p.evaluate((d) => OrynStore.create({ venueId: 'circus', date: d, time: '19:05', guests: 1, name: 'Темп 3', phone: '+7 701 555 00 03' })
+    .then(() => 'прошла', (e) => e.code), day);
+  assert(rej === 'pace_full', 'заявка сверх лимита: ' + rej);
+  const ok = await p.evaluate((d) => OrynStore.create({ venueId: 'circus', date: d, time: '19:15', guests: 2, name: 'Темп 4', phone: '+7 701 555 00 04' })
+    .then(() => 'прошла', (e) => e.code), day);
+  assert(ok === 'прошла', 'соседнее окно: ' + ok);
+  const v = await p.context().newPage(); v.errors = [];
+  v.on('pageerror', (e) => v.errors.push(e.message));
+  await open(v, 'venue.html?id=circus');
+  await v.click('[data-date="' + day + '"]'); await v.waitForTimeout(500);
+  assert(await v.$eval('[data-time="19:00"]', (b) => b.classList.contains('pace') && /нет мест/.test(b.textContent)), '19:00 на сайте не закрыто');
+  assert(!(await v.$eval('[data-time="19:30"]', (b) => b.classList.contains('pace'))), '19:30 закрыто зря');
+  await v.evaluate((d) => openBooking(null, { date: d, time: '19:00', guests: 2 }), day);
+  await v.waitForSelector('#bookingPace:not([style*="none"])');
+  assert(/много гостей/.test(await v.textContent('#bookingPace')), 'подсказка в форме');
+  await v.click('[data-pace-alt]');
+  assert((await v.inputValue('#bkTime')) !== '19:00', 'кнопка «Выбрать другое время»');
+  await p.reload(); await p.waitForTimeout(900);
+  await p.evaluate((d) => { const i = document.getElementById('hsDatePick'); i.value = d; i.dispatchEvent(new Event('change')); }, day);
+  await p.waitForSelector('.hs-pace-bar.full');
+  assert(!p.errors.length && !v.errors.length, (p.errors.concat(v.errors))[0]);
+  await p.context().close();
+});
+
 console.log('Стол по QR, официант, сертификаты');
 await check('стол: заказ → официант принял → счёт поровну с чаевыми → стол закрыт → штамп', async () => {
   const p = await page(); await open(p, 'table.html?id=circus&t=Д5');
