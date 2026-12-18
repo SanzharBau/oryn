@@ -3939,3 +3939,10 @@ body.has-cart .action-bar { display: none; }
 .gb-stats-2 { grid-template-columns: 1fr 1fr; margin-top: 8px; }
 .gb-tags i.buy { background: #E8F0F8; color: #1F3B66; }
 .gb-buy { grid-template-columns: 0.9fr 2fr auto; }
+
+/* --- Установка приложения (PWA) --- */
+[data-install][hidden] { display: none !important; }
+.my-install { border: 0; background: none; font: inherit; cursor: pointer; }
+.install-hint { position: fixed; left: 12px; right: 12px; bottom: 16px; z-index: 1000; max-width: 420px; margin: 0 auto; padding: 18px 20px; background: #fff; border: 1px solid var(--red); box-shadow: 0 12px 40px rgba(12, 30, 48, 0.18); color: var(--text); font-size: 15px; line-height: 1.5; }
+.install-hint b { display: block; margin-bottom: 6px; color: var(--red); font-family: var(--serif); font-size: 22px; font-weight: 500; }
+.install-hint ol { margin: 0 0 12px; padding-left: 20px; }

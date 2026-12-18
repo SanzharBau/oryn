@@ -1,0 +1,22 @@
+{
+  "name": "Orын — столик под настроение",
+  "short_name": "Orын",
+  "description": "Брони столов с картой зала, предзаказ и заказ со стола в заведениях Астаны.",
+  "lang": "ru",
+  "dir": "ltr",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FCFBF9",
+  "theme_color": "#0C1E30",
+  "categories": ["food", "lifestyle"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Мои брони", "url": "my.html", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Куда пойдём?", "url": "group.html", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
