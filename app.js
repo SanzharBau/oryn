@@ -2356,11 +2356,21 @@ function initVenuePage(page) {
   renderLocalNav(venue, page);  // полоса разделов заведения
   renderSidebar(venue);         // меню под шапкой для телефона
   createBookingModal(venue);
-  renderFooter(document.getElementById('siteFooter'));
   if (window.OrynInstall) OrynInstall.show();
 
+  /* Кабинет владельца — рабочий экран, а не страница для гостей: без бегущей строки
+     «Забронировать стол», без гостевых ссылок в подвале и без кнопок брони в углу. */
+  if (page === 'owner') {
+    var ownerFoot = document.getElementById('siteFooter');
+    if (ownerFoot) ownerFoot.innerHTML =
+      '<div class="wrap" style="padding:28px 0 40px;text-align:center;font-size:13px;color:var(--muted)">' +
+      'Orын · кабинет владельца · <a href="' + pageUrl('venue', venue.id) + '">страница заведения</a></div>';
+  } else {
+    renderFooter(document.getElementById('siteFooter'));
+  }
+
   /* Кнопки в правом нижнем углу: бронь всегда под рукой */
-  renderActionBar(hasHall(venue) ? [
+  if (page !== 'owner') renderActionBar(hasHall(venue) ? [
     { text: 'Забронировать', onClick: function () { openBooking(null); } },
     { text: 'Меню',          href: pageUrl('menu', venue.id) },
     { text: 'Карта зала',    href: pageUrl('venue', venue.id) + '#hallBand' }
