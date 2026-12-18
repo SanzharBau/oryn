@@ -1,5 +1,12 @@
 /* Словарь английский: целая русская фраза → перевод. См. i18n.js. Тексты заведения (меню, описания) тоже здесь. */
 window.I18N_DICT_DATA = {
+"Установить приложение": "Install the app",
+"Установить Orын на телефон": "Install Orын on your phone",
+"Как установить на iPhone": "How to install on iPhone",
+"Нажмите «Поделиться» внизу Safari": "Tap “Share” at the bottom of Safari",
+"Выберите «На экран „Домой“»": "Choose “Add to Home Screen”",
+"Нажмите «Добавить»": "Tap “Add”",
+"Понятно": "Got it",
 "Карта зала": "Floor plan",
 "Меню": "Menu",
 "События": "Events",
