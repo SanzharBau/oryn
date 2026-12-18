@@ -82,6 +82,29 @@ for (const url of PAGES) await check(url, async () => {
   await p.context().close();
 });
 
+console.log('Кнопка брони для сайта заведения');
+await check('widget.js на чужом сайте: плавающая кнопка и своя кнопка ведут на карту зала с меткой widget', async () => {
+  const p = await page();
+  await p.goto(BASE + 'index.html');
+  await p.setContent('<html><body><a id="mine" href="#">Бронь</a>' +
+    '<script src="' + BASE + 'widget.js" data-venue="circus" data-text="Бронь стола" data-color="#8B1E2D"></script>' +
+    '<script src="' + BASE + 'widget.js" data-venue="circus" data-inline="#mine"></script></body></html>');
+  await p.waitForSelector('#oryn-book-btn');
+  const href = await p.getAttribute('#oryn-book-btn', 'href');
+  assert(href.startsWith(BASE + 'venue.html?id=circus&src=widget'), 'ссылка кнопки: ' + href);
+  assert((await p.textContent('#oryn-book-btn')) === 'Бронь стола', 'свой текст');
+  assert((await p.getAttribute('#mine', 'href')) === href, 'своя кнопка заведения');
+  await p.context().close();
+});
+await check('отчёт: код кнопки для сайта и предпросмотр', async () => {
+  const p = await page(); await open(p, 'reports.html?id=circus');
+  await p.click('[data-tab="links"]');
+  assert((await p.inputValue('.rp-widget textarea')).includes('widget.js" data-venue="circus"'), 'код кнопки');
+  await p.click('#rpWidgetTry'); await p.waitForSelector('#oryn-book-btn');
+  assert(!p.errors.length, p.errors[0]);
+  await p.context().close();
+});
+
 console.log('Сценарии гостя');
 await check('бронь: форма, автозаполнение, «Мои брони», перенос, отмена', async () => {
   const p = await page(); await open(p, 'venue.html?id=circus');

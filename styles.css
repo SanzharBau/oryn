@@ -3939,3 +3939,8 @@ body.has-cart .action-bar { display: none; }
 .gb-stats-2 { grid-template-columns: 1fr 1fr; margin-top: 8px; }
 .gb-tags i.buy { background: #E8F0F8; color: #1F3B66; }
 .gb-buy { grid-template-columns: 0.9fr 2fr auto; }
+
+/* --- Кнопка брони для сайта заведения (reports.html → Ссылки и QR) --- */
+.rp-widget { margin-top: 30px; max-width: 760px; }
+.rp-widget textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--border); background: #fff; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; resize: none; }
+.rp-widget code { padding: 1px 4px; background: var(--sand); font-size: 13px; }
