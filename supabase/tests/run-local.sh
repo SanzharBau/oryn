@@ -25,7 +25,11 @@ $P -d $DB -f "$SCHEMA" 2>/dev/null && echo "hardening.sql: применился 
 cp ../preorder-extras.sql "$SCHEMA"
 $P -d $DB -f "$SCHEMA" 2>/dev/null
 $P -d $DB -f "$SCHEMA" 2>/dev/null && echo "preorder-extras.sql: применился дважды без ошибок"
+cp ../table-orders.sql "$SCHEMA"
+$P -d $DB -f "$SCHEMA" 2>/dev/null
+$P -d $DB -f "$SCHEMA" 2>/dev/null && echo "table-orders.sql: применился дважды без ошибок"
 rm -f "$SCHEMA"
 psql -q -d $DB -f security.test.sql
 psql -q -d $DB -f hardening.test.sql
 psql -q -d $DB -f extras.test.sql
+psql -q -d $DB -f table-orders.test.sql

@@ -253,6 +253,8 @@ window.I18N_DICT_DATA = {
 "Карта гостя": "Guest card",
 "Карты гостя": "Guest cards",
 "Подарок ждёт вас": "A gift is waiting for you",
+"Готово, несём": "Ready, on its way",
+"Заказ не принят заведением. Позовите официанта.": "The venue could not accept the order. Please call a waiter.",
 "Заказ ушёл на кухню. Следите в «Мой счёт».": "Your order has gone to the kitchen. Track it in “My bill”.",
 "Официант уже знает.": "The waiter knows.",
 "деньги идут напрямую заведению": "money goes directly to the venue",

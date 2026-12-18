@@ -97,7 +97,7 @@
     document.getElementById('wtVenue').textContent = venue.name;
     document.getElementById('wtBack').href = 'owner.html?id=' + encodeURIComponent(venue.id);
     var PAY = { kaspi: 'Kaspi QR', card: 'картой', cash: 'наличными' };
-    var ST = { 'new': 'Новый', cooking: 'Готовится', served: 'Подано' };
+    var ST = { 'new': 'Новый', cooking: 'Готовится', ready: 'Готово — забрать', served: 'Подано' };
 
     function toast(text) {
       var el = document.getElementById('wtToast');
@@ -121,13 +121,13 @@
     function render() {
       var s = T.load(venue.id);
       var calls = s.calls.filter(function (c) { return !c.done && c.ts > (s.closed[c.table] || 0); }).sort(function (a, b) { return a.ts - b.ts; });
-      var orders = s.orders.filter(function (o) { return (o.status === 'new' || o.status === 'cooking') && o.ts > (s.closed[o.table] || 0); }).sort(function (a, b) { return a.ts - b.ts; });
+      var orders = s.orders.filter(function (o) { return (o.status === 'new' || o.status === 'cooking' || o.status === 'ready') && o.ts > (s.closed[o.table] || 0); }).sort(function (a, b) { return a.ts - b.ts; });
       var pre = s.orders.filter(function (o) { return o.status === 'pre'; }).sort(function (a, b) {
         return ((a.booking.date || '') + a.booking.time) < ((b.booking.date || '') + b.booking.time) ? -1 : 1;
       });
 
       /* новое с прошлого раза → звук */
-      var ids = calls.map(function (c) { return c.id; }).concat(orders.filter(function (o) { return o.status === 'new'; }).map(function (o) { return o.id; }));
+      var ids = calls.map(function (c) { return c.id; }).concat(orders.filter(function (o) { return o.status === 'new' || o.status === 'ready'; }).map(function (o) { return o.id; }));
       if (seen && ids.some(function (id) { return seen.indexOf(id) === -1; })) beep();
       seen = ids;
 
@@ -153,7 +153,7 @@
           (o.note ? '<div class="kds-item"><div class="kds-item-meta">✎ ' + esc(o.note) + '</div></div>' : '') +
           '<div class="kds-item wt-row">' + (o.status === 'new'
             ? '<button type="button" class="btn btn-coral kds-btn" data-order="' + o.id + '" data-to="cooking">Принять на кухню</button>'
-            : '<button type="button" class="btn kds-btn" data-order="' + o.id + '" data-to="served">Подано</button>') + '</div></div>';
+            : '<button type="button" class="btn' + (o.status === 'ready' ? ' btn-coral' : '') + ' kds-btn" data-order="' + o.id + '" data-to="served">Подано</button>') + '</div></div>';
       }).join('') : '<p class="kds-empty">Новых заказов нет.</p>';
 
       document.getElementById('wtPre').innerHTML = pre.length ? pre.map(function (o) {
@@ -258,6 +258,8 @@
     function tick() { var d = new Date(); document.getElementById('wtClock').textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
     tick(); setInterval(function () { tick(); render(); }, 20000);
     T.onChange(render);
+    T.startSync(venue.id);   // рабочий режим: заказы приходят из базы
+    if (T.live) document.getElementById('wtDemo').hidden = true;   // пример в живую базу не пишем
     render();
   </script>
 </body>

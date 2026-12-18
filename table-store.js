@@ -6,15 +6,24 @@
    оплата и чаевые), Starter и Saby Presto (вызов официанта, предзаказ к
    брони, сертификаты), Quandoo и TheFork (программа лояльности).
 
-   Пока ДЕМО: всё хранится в браузере (localStorage). Экран официанта
-   waiter.html видит заказы гостя, только если они открыты в одном браузере
-   (в соседних вкладках — событие storage обновляет экран сразу).
-   Для настоящих столов нужен сервер, как у броней (supabase/), это следующий шаг.
+   ДЕМО (в config.js нет адреса базы): всё хранится в браузере (localStorage).
+   Экран официанта и кухни видят заказы гостя, только если открыты в одном
+   браузере (в соседних вкладках — событие storage обновляет экран сразу).
+
+   РАБОЧИЙ РЕЖИМ (в config.js заполнена база, выполнен supabase/table-orders.sql):
+   localStorage остаётся быстрым кэшем, а заказы, вызовы и закрытие стола
+   синхронизируются с базой: изменения уходят сразу, свежее подтягивается раз
+   в 4 секунды. Гость создаёт заказы и вызовы, цены и сумму считает сервер.
+   Официант и кухня (вошедшие сотрудники) ведут заказы: гость → официант
+   принимает → кухня готовит и отмечает «готово» → «забрали» → стол закрыт.
 
    Что лежит в хранилище заведения (ключ oryn.table.<id заведения>):
      orders — заказы со стола: { id, table, items:[{name,price,qty}], note,
-              status: pre | new | cooking | served, ts, booking:{id,date,time} }
-              pre — предзаказ к брони: на кухню уходит, когда гость пришёл.
+              status: pre | new | cooking | ready | served | rejected, ts, booking:{id,date,time} }
+              pre — предзаказ к брони: на кухню уходит, когда гость пришёл;
+              new — ждёт официанта; cooking — на кухне (at_cooking = время);
+              ready — все блюда готовы (items[i].ready); served — подано
+              (items[i].taken); rejected — сервер не принял (rejected = причина).
      calls  — вызовы: { id, table, kind: waiter | bill, pay, tip, split, ts, done }
      closed — { стол: время закрытия } — всё, что раньше, в счёт не входит.
    Сертификаты — ключ oryn.gifts.<id>, штампы гостя — oryn.stamps (на телефоне гостя).
@@ -23,6 +32,15 @@
 var TableService = (function () {
 
   var listeners = [];
+
+  /* ---------- РАБОЧИЙ РЕЖИМ: общая база (Supabase) ---------- */
+  var LIVE = !!(typeof OrynStore !== 'undefined' && OrynStore.live);
+  var pushed = {};      // 'o:<id>' | 'c:<id>' | 'x:<стол>' -> то, что уже совпадает с сервером
+  var inflight = {};
+  var syncTimer = null;
+  var ctx = { table: '', booking: '' };   // что читает гость: свой стол или свою бронь
+  function isStaff() { return LIVE && OrynStore.signedIn() && !!localStorage.getItem('oryn.auth.v1'); }
+  function fire() { listeners.forEach(function (fn) { fn(); }); }
 
   function read(key, fallback) {
     try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
@@ -36,7 +54,111 @@ var TableService = (function () {
     var s = read(storeKey(venueId), null) || {};
     return { orders: s.orders || [], calls: s.calls || [], closed: s.closed || {} };
   }
-  function save(venueId, s) { write(storeKey(venueId), s); }
+  function save(venueId, s) { write(storeKey(venueId), s); if (LIVE) push(venueId); }
+  function saveLocal(venueId, s) { try { localStorage.setItem(storeKey(venueId), JSON.stringify(s)); } catch (e) { /* приватный режим */ } }
+
+  /* Причина отказа сервера (oryn_unknown_item, oryn_limit_table…) — повторять бесполезно */
+  function refusal(e) { var m = /oryn_(\w+)|bad items|bad call|bad order/.exec(String(e && e.message || '')); return m ? (m[1] || 'refused') : ''; }
+
+  function push(venueId) {
+    var s = load(venueId), staff = isStaff();
+    function send(key, json, doc, kind, rejectFn) {
+      if (pushed[key] === json || inflight[key]) return;
+      inflight[key] = true;
+      var body = { kind: kind, venueId: venueId };
+      body[kind === 'x' ? 'x' : (kind === 'order' ? 'order' : 'call')] = doc;
+      var run;
+      if (staff) {
+        run = OrynStore.rpcUser('table_staff_put', { p: body });
+      } else {
+        var human = (kind === 'order' && OrynStore.humanToken) ? OrynStore.humanToken() : Promise.resolve(null);
+        run = human.then(function (token) {
+          if (token) body.humanToken = token;
+          return OrynStore.rpcAnon('table_guest_put', { p: body });
+        });
+      }
+      run.then(function (srv) {
+        if (srv && srv.id) mergeDoc(venueId, kind, srv); else pushed[key] = json;
+      }).catch(function (e) {
+        if (refusal(e) && !staff && rejectFn) { rejectFn(refusal(e)); pushed[key] = json; }
+        /* иначе сеть: попробуем на следующем круге */
+      }).then(function () { delete inflight[key]; });
+    }
+    s.orders.forEach(function (o) {
+      if (o.rejected || o.demo) return;
+      if (!staff && pushed['o:' + o.id] !== undefined) return;       // гость заказ не правит
+      send('o:' + o.id, JSON.stringify(o), o, 'order', function (why) { markRejected(venueId, o.id, why); });
+    });
+    s.calls.forEach(function (c) { send('c:' + c.id, JSON.stringify(c), c, 'call'); });
+    if (staff) Object.keys(s.closed).forEach(function (t) {
+      var key = 'x:' + t;
+      if (pushed[key] === s.closed[t] || inflight[key]) return;
+      inflight[key] = true;
+      OrynStore.rpcUser('table_staff_put', { p: { kind: 'close', venueId: venueId, table: t, at: s.closed[t] } })
+        .then(function () { pushed[key] = s.closed[t]; }).catch(function () {}).then(function () { delete inflight[key]; });
+    });
+  }
+
+  function markRejected(venueId, id, why) {
+    var s = load(venueId);
+    s.orders.forEach(function (o) { if (o.id === id) { o.rejected = why; o.status = 'rejected'; } });
+    saveLocal(venueId, s);
+    fire();
+  }
+
+  /* Положить ответ сервера в локальный кэш */
+  function mergeDoc(venueId, kind, srv) {
+    var s = load(venueId), list = kind === 'order' ? s.orders : s.calls, found = false, changed = false;
+    var key = (kind === 'order' ? 'o:' : 'c:') + srv.id;
+    var json = JSON.stringify(srv);
+    list.forEach(function (x, i) {
+      if (x.id !== srv.id) return;
+      found = true;
+      if (JSON.stringify(x) !== json) { list[i] = srv; changed = true; }
+    });
+    if (!found) { list.push(srv); changed = true; }
+    pushed[key] = json;
+    if (changed) { saveLocal(venueId, s); fire(); }
+  }
+
+  function pull(venueId) {
+    var call = isStaff()
+      ? OrynStore.rpcUser('table_staff_list', { p_venue: venueId })
+      : ((ctx.table || ctx.booking) ? OrynStore.rpcAnon('table_guest_get', { p_venue: venueId, p_table: ctx.table || null, p_booking: ctx.booking || null }) : null);
+    if (!call) return Promise.resolve();
+    return call.then(function (r) {
+      var s = load(venueId), changed = false;
+      function take(list, kind, docs) {
+        (docs || []).forEach(function (srv) {
+          var key = (kind === 'order' ? 'o:' : 'c:') + srv.id;
+          var local = list.filter(function (x) { return x.id === srv.id; })[0];
+          // свои неотправленные правки главнее, пока не уйдут
+          if (local && (inflight[key] || (pushed[key] !== undefined && pushed[key] !== JSON.stringify(local)))) return;
+          if (local && JSON.stringify(local) === JSON.stringify(srv)) { pushed[key] = JSON.stringify(srv); return; }
+          if (local) list[list.indexOf(local)] = srv; else list.push(srv);
+          pushed[key] = JSON.stringify(srv); changed = true;
+        });
+      }
+      take(s.orders, 'order', r.orders);
+      take(s.calls, 'call', r.calls);
+      var closed = r.closed;
+      if (typeof closed === 'number') { var t = ctx.table; closed = t ? (function () { var o = {}; o[t] = closed; return o; })() : {}; }
+      Object.keys(closed || {}).forEach(function (t) {
+        if (Number(closed[t]) > (s.closed[t] || 0)) { s.closed[t] = Number(closed[t]); pushed['x:' + t] = s.closed[t]; changed = true; }
+      });
+      if (changed) { saveLocal(venueId, s); fire(); }
+    });
+  }
+
+  /* Включить обмен с базой. Гость: { table, booking } — что читать. Персонал: без параметров. */
+  function startSync(venueId, opts) {
+    if (!LIVE) return;
+    if (opts) { ctx.table = opts.table || ''; ctx.booking = opts.booking || ''; }
+    if (syncTimer) return;
+    function tick() { push(venueId); pull(venueId).catch(function () {}); }
+    tick();
+    syncTimer = setInterval(tick, 4000);
+  }
 
   /* Случайный id: номер нельзя угадать перебором (как у предзаказов) */
   function rid(len, alphabet) {
@@ -70,10 +192,25 @@ var TableService = (function () {
     save(venueId, s);
   }
 
+  /* Кухня: отметить блюдо «готово» или «забрали». Когда готовы все блюда — заказ «ready»,
+     когда забраны все — «served». Отметки не стираются, если официант жмёт одновременно. */
+  function setItem(venueId, id, idx, what) {
+    var s = load(venueId), now = Date.now();
+    s.orders.forEach(function (o) {
+      if (o.id !== id || !o.items[idx]) return;
+      var it = o.items[idx];
+      if (what === 'taken' && !it.ready) it.ready = now;
+      if (!it[what]) it[what] = now;
+      if (o.items.every(function (i) { return i.taken; })) { o.status = 'served'; o.at_served = o.at_served || now; }
+      else if (o.items.every(function (i) { return i.ready; })) { o.status = 'ready'; o.at_ready = o.at_ready || now; }
+    });
+    save(venueId, s);
+  }
+
   /* Счёт стола: заказы после последнего закрытия, без предзаказов (они ещё не на столе) */
   function bill(venueId, table) {
     var s = load(venueId), since = s.closed[String(table)] || 0;
-    var orders = s.orders.filter(function (o) { return o.table === String(table) && o.ts > since && o.status !== 'pre'; });
+    var orders = s.orders.filter(function (o) { return o.table === String(table) && o.ts > since && o.status !== 'pre' && !o.rejected; });
     var lines = {};
     orders.forEach(function (o) {
       o.items.forEach(function (i) {
@@ -87,7 +224,7 @@ var TableService = (function () {
   }
   function openTables(venueId) {
     var s = load(venueId), set = {};
-    s.orders.forEach(function (o) { if (o.status !== 'pre' && o.ts > (s.closed[o.table] || 0)) set[o.table] = true; });
+    s.orders.forEach(function (o) { if (o.status !== 'pre' && !o.rejected && o.ts > (s.closed[o.table] || 0)) set[o.table] = true; });
     return Object.keys(set).map(function (t) { return { table: t, bill: bill(venueId, t) }; });
   }
   function closeTable(venueId, table) {
@@ -211,7 +348,7 @@ var TableService = (function () {
   });
 
   return {
-    load: load, addOrder: addOrder, setOrder: setOrder, bill: bill, openTables: openTables, closeTable: closeTable,
+    load: load, addOrder: addOrder, setOrder: setOrder, setItem: setItem, startSync: startSync, live: LIVE, isStaff: isStaff, bill: bill, openTables: openTables, closeTable: closeTable,
     addCall: addCall, setCall: setCall, tableCalls: tableCalls,
     createGift: createGift, getGift: getGift, giftPaid: giftPaid, redeemGift: redeemGift, gifts: gifts, normCode: normCode,
     stamps: stamps, addStamp: addStamp, useReward: useReward, ledgerAdd: ledgerAdd, ledger: ledger,

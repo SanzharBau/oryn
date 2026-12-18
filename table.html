@@ -88,6 +88,8 @@
   <script src="venues.js"></script>
   <script src="i18n.js"></script>
   <script src="app.js"></script>
+  <script src="config.js"></script>
+  <script src="bookings-store.js"></script>
   <script src="table-store.js"></script>
   <script>
     applyTheme(platform.theme);
@@ -100,7 +102,7 @@
     var cart = {};      // имя блюда -> количество
     var tipPct = cfg && cfg.tips ? cfg.tips[Math.min(2, cfg.tips.length - 1)] : 0;
     var PAY = { kaspi: 'Kaspi QR', card: 'Картой', cash: 'Наличными' };
-    var ST = { 'new': 'Ждёт подтверждения', cooking: 'Готовится', served: 'Подано', pre: 'Ждёт вашего прихода' };
+    var ST = { 'new': 'Ждёт подтверждения', cooking: 'Готовится', ready: 'Готово, несём', served: 'Подано', pre: 'Ждёт вашего прихода' };
 
     document.getElementById('tbVenue').textContent = venue.name;
     document.getElementById('tbWhere').insertAdjacentHTML('afterend', ' ' + langSwitchHtml());
@@ -129,6 +131,7 @@
       renderCart();
       renderState();
       TableService.onChange(renderState);
+      TableService.startSync(venue.id, { table: TABLE, booking: PRE ? PRE.id : '' });   // рабочий режим: заказы идут в базу
       setInterval(renderState, 15000);   // «официант идёт 3 мин»
 
       document.querySelectorAll('#tbTabs button').forEach(function (b) {
@@ -259,6 +262,8 @@
       var calls = TableService.tableCalls(venue.id, TABLE);
       var openCalls = calls.filter(function (c) { return !c.done; });
       var parts = [];
+      var refused = TableService.load(venue.id).orders.filter(function (o) { return o.rejected && o.table === TABLE; }).length;
+      if (refused) parts.push('<div class="tb-note warn">Заказ не принят заведением. Позовите официанта.</div>');
       openCalls.forEach(function (c) {
         var mins = Math.max(0, Math.round((Date.now() - c.ts) / 60000));
         var who = c.kind === 'bill' ? 'Счёт попросили' : 'Официанта позвали';
