@@ -3871,6 +3871,7 @@ body.has-cart .action-bar { display: none; }
 .tb-small { margin-top: 8px; font-size: 13px; }
 .tb-note { margin: 0 0 10px; padding: 12px 14px; background: var(--sand); color: var(--red); font-size: 14px; line-height: 1.45; text-align: left; }
 .tb-note.ok { background: #E3F4EC; color: #11694C; }
+.tb-note.warn { background: #FDE8E6; color: #B0322B; }
 .tb-order { margin-bottom: 12px; padding: 4px 14px 8px; background: #fff; border: 1px solid var(--border); }
 .tb-order-head { display: flex; justify-content: space-between; padding: 8px 0; color: var(--muted); font-size: 13px; }
 .tb-order-head b { font-weight: 500; color: var(--red); }

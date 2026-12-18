@@ -378,6 +378,148 @@ await check('owner.html: владелец после входа видит ка�
   await p.context().close();
 });
 
+
+console.log('Заказ со стола до кухни');
+await check('демо: заказ → официант принял → кухня видит → «Готово» → официант видит → «Забрали» → подано', async () => {
+  const p = await page(); await open(p, 'table.html?id=circus&t=Е2');
+  await p.click('.tb-dish:not(.stopped) .tb-add >> nth=0');
+  await p.click('#tbCartBtn'); await p.fill('#tbNote', 'без лука'); await p.click('#tbSend');
+  await p.waitForSelector('#tbBill:not([hidden]) .tb-order');
+  const w = await p.context().newPage(); w.errors = []; w.on('pageerror', (e) => w.errors.push(e.message));
+  const k = await p.context().newPage(); k.errors = []; k.on('pageerror', (e) => k.errors.push(e.message));
+  await k.goto(BASE + 'kitchen.html?id=circus'); await k.waitForTimeout(500);
+  assert(!(await k.textContent('#cookList')).includes('без лука'), 'кухня увидела заказ до приёма официантом');
+  await w.goto(BASE + 'waiter.html?id=circus'); await w.waitForTimeout(400);
+  await w.click('[data-to="cooking"]');
+  await k.waitForSelector('.kds-real [data-rready]', { timeout: 4000 });
+  assert((await k.textContent('.kds-real')).includes('Стол Е2') && (await k.textContent('.kds-real')).includes('без лука'), 'на кухне нет стола или пожелания');
+  await k.click('.kds-real [data-rready]');
+  await k.waitForSelector('[data-rtaken]');
+  await w.waitForFunction(() => document.getElementById('wtOrders').textContent.includes('Готово — забрать'), null, { timeout: 4000 });
+  await k.click('[data-rtaken]');
+  await w.waitForFunction(() => !document.getElementById('wtOrders').textContent.includes('Е2'), null, { timeout: 4000 });
+  await p.reload(); await p.waitForTimeout(400); await p.click('[data-tab="bill"]');
+  assert((await p.textContent('#tbBill')).includes('Подано'), 'гость не видит «Подано»');
+  assert(!p.errors.length && !w.errors.length && !k.errors.length, p.errors[0] || w.errors[0] || k.errors[0]);
+  await p.context().close();
+});
+
+/* Поддельная база: общая для гостя, официанта и кухни (у каждого свой браузер).
+   Повторяет правила table-orders.sql: цены ставит сервер, гость статусы не меняет,
+   отметки «готово»/«забрали» при записи не стираются. */
+function fakeTableDb() {
+  const db = { orders: [], calls: [], closed: {}, log: [] };
+  db.handler = (r) => {
+    const req = r.request(), u = req.url();
+    const json = (x, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(x) });
+    if (u.includes('/auth/v1/token')) return json({ access_token: 'a', refresh_token: 'b', expires_in: 3600, user: { email: 'x@y.z' } });
+    if (u.includes('/rest/v1/staff')) return json([{ role: 'hostess' }]);
+    const fn = (u.match(/\/rest\/v1\/rpc\/(\w+)/) || [])[1];
+    if (!fn) return json([]);
+    const body = req.postData() ? JSON.parse(req.postData()) : {};
+    const staffCall = /^Bearer a$/.test(req.headers().authorization || '');
+    db.log.push(fn + (staffCall ? ':staff' : ':anon'));
+    if (fn === 'table_guest_put') {
+      const q = body.p;
+      if (q.kind === 'order') {
+        const o = q.order, have = db.orders.find((x) => x.id === o.id);
+        if (have) return json(have);
+        if (/refuse/.test(o.note || '')) return r.fulfill({ status: 400, contentType: 'application/json', body: '{"message":"oryn_unknown_item"}' });
+        const d = { id: o.id, table: o.table, note: o.note || '', status: o.booking ? 'pre' : 'new', ts: Date.now(),
+          items: o.items.map((i) => ({ name: i.name, qty: i.qty, price: 1000 })) };
+        if (o.booking) d.booking = o.booking;
+        db.orders.push(d); return json(d);
+      }
+      const c = q.call, have = db.calls.find((x) => x.id === c.id);
+      if (have) return json(have);
+      const d = { id: c.id, table: c.table, kind: c.kind, done: false, ts: Date.now() }; db.calls.push(d); return json(d);
+    }
+    if (fn === 'table_guest_get') {
+      return json({ closed: db.closed[body.p_table] || 0, orders: db.orders.filter((o) => o.table === body.p_table), calls: db.calls.filter((c) => c.table === body.p_table) });
+    }
+    if (!staffCall) return r.fulfill({ status: 401, contentType: 'application/json', body: '{"message":"forbidden"}' });
+    if (fn === 'table_staff_list') return json({ orders: db.orders, calls: db.calls, closed: db.closed });
+    if (fn === 'table_staff_put') {
+      const q = body.p;
+      if (q.kind === 'order') {
+        const i = db.orders.findIndex((x) => x.id === q.order.id), o = q.order;
+        if (i >= 0) {
+          const old = db.orders[i];
+          o.items = o.items.map((it, n) => Object.assign({}, it, old.items[n].ready ? { ready: old.items[n].ready } : {}, old.items[n].taken ? { taken: old.items[n].taken } : {}));
+          if (old.status === 'served') o.status = 'served';
+          db.orders[i] = o;
+        } else db.orders.push(o);
+        return json(o);
+      }
+      if (q.kind === 'call') { const i = db.calls.findIndex((x) => x.id === q.call.id); if (i >= 0) db.calls[i] = q.call; else db.calls.push(q.call); return json(q.call); }
+      if (q.kind === 'close') { db.closed[q.table] = q.at; return json({ closed: q.at }); }
+    }
+    return json({});
+  };
+  return db;
+}
+async function liveCtx(db, staff) {
+  const p = await page();
+  await p.route('**/config.js', (r) => r.fulfill({ contentType: 'text/javascript',
+    body: "var ORYN_BACKEND={supabaseUrl:'https://fake.supabase.co',anonKey:'sb_publishable_test',idleHours:12};" }));
+  await p.route('https://fake.supabase.co/**', db.handler);
+  p.open = async (url) => {
+    await open(p, url);
+    if (staff) {
+      await p.fill('#sgEmail', 'a@b.c'); await p.fill('#sgPass', 'good'); await p.click('#sgBtn'); await p.waitForTimeout(900);
+    }
+  };
+  return p;
+}
+await check('рабочий режим: гость → база → официант → кухня → «Готово» → официант → «Забрали» → гость видит «Подано»', async () => {
+  const db = fakeTableDb();
+  const g = await liveCtx(db, false), w = await liveCtx(db, true), k = await liveCtx(db, true);
+  await g.open('table.html?id=circus&t=Д5');
+  await g.click('.tb-dish:not(.stopped) .tb-add >> nth=0');
+  await g.click('.tb-dish:not(.stopped) .tb-add >> nth=1');
+  await g.click('#tbCartBtn'); await g.fill('#tbNote', 'острое отдельно'); await g.click('#tbSend');
+  await g.waitForFunction(() => document.getElementById('tbBill').textContent.includes('Итого'), null, { timeout: 5000 });
+  for (let i = 0; i < 40 && !db.orders.length; i++) await g.waitForTimeout(100);
+  assert(db.orders.length === 1, 'заказ не дошёл до базы');
+  assert(db.orders[0].items.every((i) => i.price === 1000), 'цены поставил не сервер');
+  assert(db.orders[0].status === 'new', 'статус не «новый»');
+  await w.open('waiter.html?id=circus');
+  await w.waitForFunction(() => document.getElementById('wtOrders').textContent.includes('острое отдельно'), null, { timeout: 12000 });
+  assert(await w.isHidden('#wtDemo'), 'кнопка «Показать пример» видна в рабочем режиме');
+  await w.click('[data-to="cooking"]');
+  for (let i = 0; i < 40 && db.orders[0].status !== 'cooking'; i++) await w.waitForTimeout(100);
+  assert(db.orders[0].status === 'cooking', 'официант не отправил заказ на кухню в базу');
+  await k.open('kitchen.html?id=circus');
+  await k.waitForSelector('.kds-real [data-rready]', { timeout: 12000 });
+  assert((await k.textContent('#kdsMode')) === 'в реальном времени', 'не рабочий режим кухни');
+  assert((await k.$$('.kds-order:not(.kds-real)')).length === 0, 'на кухне выдуманные заказы в рабочем режиме');
+  const n = (await k.$$('.kds-real [data-rready]')).length; assert(n === 2, 'блюд на кухне: ' + n);
+  await k.click('.kds-real [data-rready]'); await k.waitForTimeout(150); await k.click('.kds-real [data-rready]');
+  for (let i = 0; i < 40 && db.orders[0].status !== 'ready'; i++) await k.waitForTimeout(100);
+  assert(db.orders[0].status === 'ready', 'кухня не отметила заказ готовым: ' + db.orders[0].status);
+  await w.waitForFunction(() => document.getElementById('wtOrders').textContent.includes('Готово — забрать'), null, { timeout: 12000 });
+  await k.click('[data-rtaken]'); await k.waitForTimeout(150); await k.click('[data-rtaken]');
+  for (let i = 0; i < 40 && db.orders[0].status !== 'served'; i++) await k.waitForTimeout(100);
+  assert(db.orders[0].status === 'served', 'после «Забрали» заказ не стал поданным');
+  await g.click('[data-tab="bill"]');
+  await g.waitForFunction(() => document.getElementById('tbBill').textContent.includes('Подано'), null, { timeout: 12000 });
+  assert(db.log.some((x) => x === 'table_staff_put:staff') && db.log.some((x) => x === 'table_guest_put:anon'), 'вызовы: ' + [...new Set(db.log)]);
+  assert(!db.log.some((x) => x === 'table_staff_put:anon'), 'гость вызывал функции персонала');
+  for (const p of [g, w, k]) assert(!p.errors.length, p.errors[0]);
+  for (const p of [g, w, k]) await p.context().close();
+});
+await check('рабочий режим: сервер отказал — гость видит «не принят», счёт не растёт', async () => {
+  const db = fakeTableDb(); const g = await liveCtx(db, false);
+  await g.open('table.html?id=circus&t=Д6');
+  await g.click('.tb-dish:not(.stopped) .tb-add >> nth=0'); await g.click('#tbCartBtn'); await g.fill('#tbNote', 'refuse'); await g.click('#tbSend');
+  await g.waitForFunction(() => document.getElementById('tbStatus').textContent.includes('не принят'), null, { timeout: 6000 });
+  assert(db.orders.length === 0, 'отклонённый заказ попал в базу');
+  await g.click('[data-tab="bill"]');
+  assert((await g.textContent('#tbBill')).includes('Пока ничего не заказано'), 'отклонённый заказ в счёте');
+  const own = g.errors.filter((e) => !/status of 400/.test(e));   // 400 — отказ поддельной базы, так и задумано
+  assert(!own.length, own[0]); await g.context().close();
+});
+
 await check('ни одного запроса к чужим серверам (кроме базы и карт)', async () => {
   const p = await page(); await open(p, 'index.html'); await open(p, 'venue.html?id=circus');
   const strange = p.external.filter((u) => !/supabase\.co|2gis|yandex|google\.com\/maps|api\.qrserver/.test(u));

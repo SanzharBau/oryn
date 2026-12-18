@@ -24,8 +24,12 @@
        Официант забирает блюдо с раздачи — записано время ожидания.
        Из этих отметок собирается вкладка «Кухня» в кабинете владельца.
 
-       Заказы выдуманные и приходят сами. Время ускорено в 10 раз,
-       чтобы на встрече не ждать по 20 минут.
+       ДЕМО (база не подключена): к заказам со стола, которые официант принял
+       на кухню, добавляются выдуманные — они приходят сами. Время демо-заказов
+       ускорено в 10 раз, чтобы на встрече не ждать по 20 минут.
+       РАБОЧИЙ РЕЖИМ (база подключена, сотрудник вошёл): только настоящие заказы
+       со столов, в реальном времени. Блюдо «Готово» → официант видит «Готово —
+       забрать»; «Забрали» → когда забраны все блюда, заказ подан.
        ========================================================================== -->
 
   <header class="kds-head">
@@ -36,7 +40,7 @@
     </div>
     <div class="kds-clock">
       <b id="kdsClock">--:--</b>
-      <span>демо · время ×10</span>
+      <span id="kdsMode">демо · время ×10</span>
     </div>
   </header>
 
@@ -44,6 +48,7 @@
     <section class="kds-col">
       <h2 class="kds-col-title">Готовится <span id="cookCount"></span></h2>
       <div id="cookList"></div>
+      <p class="kds-empty" id="cookEmpty" hidden>Заказов нет. Официант примет заказ со стола — он появится здесь.</p>
     </section>
 
     <section class="kds-col">
@@ -66,6 +71,7 @@
   <script src="bookings-store.js"></script>
   <script src="staff-gate.js" data-staff-gate="any"></script>
   <script src="owner-demo.js"></script>
+  <script src="table-store.js"></script>
   <script>
     var venue = getVenue();
     applyTheme(platform.theme);
@@ -128,6 +134,46 @@
 
     var tables = hasHall(venue) ? venue.hall.tables.map(function (t) { return t.id; }) : ['Навынос'];
 
+    /* Заказы со столов (table-store.js): их принял официант, кухня готовит.
+       В рабочем режиме других заказов на экране нет. */
+    var T = TableService, LIVE = T.live;
+    if (LIVE) {
+      document.getElementById('kdsMode').textContent = 'в реальном времени';
+      document.title = 'Экран кухни — ' + venue.name;
+    }
+
+    /* Разбираем настоящие заказы: что готовится, что ждёт на раздаче, что уже отдали */
+    function realState() {
+      var day = Date.now() - 12 * 3600000, cards = [], passItems = [], doneItems = [];
+      T.load(venue.id).orders.forEach(function (o) {
+        if (o.rejected || o.ts < day) return;
+        var at = o.at_cooking || o.ts, live = o.status === 'cooking' || o.status === 'ready', cook = [];
+        (o.items || []).forEach(function (it, idx) {
+          var norm = normFor({ name: it.name });
+          if (it.taken) {
+            doneItems.push({ name: it.name, norm: norm, cook: ((it.ready || it.taken) - at) / 1000, wait: (it.taken - (it.ready || it.taken)) / 1000 });
+          } else if (live && it.ready) {
+            passItems.push({ key: o.id + '|' + idx, name: it.name, qty: it.qty, table: o.table, readyAt: it.ready });
+          } else if (live) {
+            cook.push({ key: o.id + '|' + idx, name: it.name, qty: it.qty, norm: norm });
+          }
+        });
+        if (cook.length) cards.push({ id: o.id, table: o.table, at: at, note: o.note, items: cook });
+      });
+      cards.sort(function (a, b) { return a.at - b.at; });
+      return { cards: cards, pass: passItems, done: doneItems };
+    }
+
+    /* Звук, когда на кухню пришёл новый заказ */
+    var seenCards = null;
+    function beep() {
+      try {
+        var ctx = new (window.AudioContext || window.webkitAudioContext)(), o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.value = 660; o.connect(g); g.connect(ctx.destination); g.gain.value = 0.08;
+        o.start(); o.stop(ctx.currentTime + 0.25);
+      } catch (e) { /* без звука */ }
+    }
+
 
     /* ------------------------------------------------------------------------
        3. СОСТОЯНИЕ
@@ -155,9 +201,11 @@
     }
 
     /* Стартовые заказы, будто смена уже идёт */
-    addOrder(11 * 60);
-    addOrder(6 * 60);
-    addOrder(2 * 60);
+    if (!LIVE) {
+      addOrder(11 * 60);
+      addOrder(6 * 60);
+      addOrder(2 * 60);
+    }
 
 
     /* ------------------------------------------------------------------------
@@ -175,7 +223,39 @@
     }
 
     function renderLists() {
-      document.getElementById('cookList').innerHTML = orders.map(function (o) {
+      var real = realState();
+      var ids = real.cards.map(function (c) { return c.id; });
+      if (seenCards && ids.some(function (id) { return seenCards.indexOf(id) === -1; })) beep();
+      seenCards = ids;
+
+      var realCook = real.cards.map(function (c) {
+        return '<div class="kds-order kds-real">' +
+            '<div class="kds-order-head"><b>Стол ' + esc(c.table) + '</b><span>принят в ' + T.clock(c.at) + '</span></div>' +
+            c.items.map(function (it) {
+              return '<div class="kds-item">' +
+                  '<div class="kds-item-main">' +
+                    '<div class="kds-item-name">' + esc(it.name) + (it.qty > 1 ? ' × ' + it.qty : '') + '</div>' +
+                    '<div class="kds-item-meta"><span class="kds-timer" data-real="1" data-at="' + c.at + '" data-norm="' + it.norm + '"></span>' +
+                      ' <span class="kds-norm">норма ' + it.norm + ' мин</span></div>' +
+                    '<div class="kds-progress"><span data-bar="r' + esc(it.key) + '"></span></div>' +
+                  '</div>' +
+                  '<button type="button" class="btn kds-btn" data-rready="' + esc(it.key) + '">Готово</button>' +
+                '</div>';
+            }).join('') +
+            (c.note ? '<div class="kds-item"><div class="kds-item-meta">✎ ' + esc(c.note) + '</div></div>' : '') +
+          '</div>';
+      }).join('');
+      var realPass = real.pass.map(function (it) {
+        return '<div class="kds-item kds-pass">' +
+            '<div class="kds-item-main">' +
+              '<div class="kds-item-name">' + esc(it.name) + (it.qty > 1 ? ' × ' + it.qty : '') + '</div>' +
+              '<div class="kds-item-meta">Стол ' + esc(it.table) + ' · ждёт <span class="kds-wait" data-real="1" data-ready-at="' + it.readyAt + '"></span></div>' +
+            '</div>' +
+            '<button type="button" class="btn btn-ghost kds-btn" data-rtaken="' + esc(it.key) + '">Забрали</button>' +
+          '</div>';
+      }).join('');
+
+      document.getElementById('cookList').innerHTML = realCook + orders.map(function (o) {
         return '<div class="kds-order">' +
             '<div class="kds-order-head"><b>Стол ' + esc(o.table) + '</b><span>пришёл в ' + clockText(o.at) + '</span></div>' +
             o.items.map(function (it) {
@@ -192,7 +272,7 @@
           '</div>';
       }).join('');
 
-      document.getElementById('passList').innerHTML = pass.map(function (it) {
+      document.getElementById('passList').innerHTML = realPass + pass.map(function (it) {
         return '<div class="kds-item kds-pass" data-item="' + it.id + '">' +
             '<div class="kds-item-main">' +
               '<div class="kds-item-name">' + esc(it.name) + '</div>' +
@@ -202,12 +282,15 @@
           '</div>';
       }).join('');
 
-      var cooking = orders.reduce(function (s, o) { return s + o.items.length; }, 0);
+      var cooking = orders.reduce(function (s, o) { return s + o.items.length; }, 0) +
+        real.cards.reduce(function (s, c) { return s + c.items.length; }, 0);
+      var passN = pass.length + real.pass.length;
       document.getElementById('cookCount').textContent = cooking ? '· ' + cooking : '';
-      document.getElementById('passCount').textContent = pass.length ? '· ' + pass.length : '';
-      document.getElementById('passEmpty').hidden = pass.length > 0;
+      document.getElementById('passCount').textContent = passN ? '· ' + passN : '';
+      document.getElementById('passEmpty').hidden = passN > 0;
+      document.getElementById('cookEmpty').hidden = cooking > 0;
 
-      renderStats();
+      renderStats(real.done);
       tick();
     }
 
@@ -217,23 +300,24 @@
       return s[Math.floor(s.length / 2)];
     }
 
-    function renderStats() {
-      var cookMins = done.map(function (d) { return d.cook / 60; });
-      var waitMins = done.map(function (d) { return d.wait / 60; });
-      var onTime = done.filter(function (d) { return d.cook <= d.norm * 60; }).length;
+    function renderStats(realDone) {
+      var done_ = done.concat(realDone || []);
+      var cookMins = done_.map(function (d) { return d.cook / 60; });
+      var waitMins = done_.map(function (d) { return d.wait / 60; });
+      var onTime = done_.filter(function (d) { return d.cook <= d.norm * 60; }).length;
 
       var kpis = [
-        ['Отдано блюд', String(done.length)],
-        ['Типичное время', done.length ? Math.round(median(cookMins)) + ' мин' : '—'],
-        ['Вовремя', done.length ? Math.round(onTime / done.length * 100) + '%' : '—'],
-        ['На раздаче', done.length ? (Math.round(median(waitMins) * 10) / 10).toString().replace('.', ',') + ' мин' : '—']
+        ['Отдано блюд', String(done_.length)],
+        ['Типичное время', done_.length ? Math.round(median(cookMins)) + ' мин' : '—'],
+        ['Вовремя', done_.length ? Math.round(onTime / done_.length * 100) + '%' : '—'],
+        ['На раздаче', done_.length ? (Math.round(median(waitMins) * 10) / 10).toString().replace('.', ',') + ' мин' : '—']
       ];
       document.getElementById('kdsKpis').innerHTML = kpis.map(function (k) {
         return '<div class="kds-kpi"><span>' + k[0] + '</span><b>' + k[1] + '</b></div>';
       }).join('');
 
-      document.getElementById('doneList').innerHTML = done.length
-        ? done.slice(-8).reverse().map(function (d) {
+      document.getElementById('doneList').innerHTML = done_.length
+        ? done_.slice(-8).reverse().map(function (d) {
             var lv = d.cook <= d.norm * 60 ? 'ok' : (d.cook <= d.norm * 60 * 1.25 ? 'warn' : 'bad');
             return '<div class="kds-done">' +
                 '<span class="kds-done-name">' + esc(d.name) + '</span>' +
@@ -246,10 +330,11 @@
     /* Каждую секунду: часы, таймеры, полоски */
     function tick() {
       var now = nowSec();
-      document.getElementById('kdsClock').textContent = clockText(now);
+      document.getElementById('kdsClock').textContent = LIVE ? T.clock(Date.now()) : clockText(now);
 
       document.querySelectorAll('.kds-timer').forEach(function (el) {
-        var sec = now - Number(el.getAttribute('data-at'));
+        var sec = el.hasAttribute('data-real') ? (Date.now() - Number(el.getAttribute('data-at'))) / 1000
+                                               : now - Number(el.getAttribute('data-at'));
         var norm = Number(el.getAttribute('data-norm'));
         el.textContent = mmss(sec);
         el.className = 'kds-timer ' + levelOf(sec, norm);
@@ -260,7 +345,8 @@
       });
 
       document.querySelectorAll('.kds-wait').forEach(function (el) {
-        var sec = now - Number(el.getAttribute('data-ready-at'));
+        var sec = el.hasAttribute('data-real') ? (Date.now() - Number(el.getAttribute('data-ready-at'))) / 1000
+                                               : now - Number(el.getAttribute('data-ready-at'));
         el.textContent = mmss(sec);
         el.className = 'kds-wait ' + (sec > 180 ? 'bad' : (sec > 90 ? 'warn' : 'ok'));
       });
@@ -271,6 +357,14 @@
        5. КНОПКИ «ГОТОВО» И «ЗАБРАЛИ»
        ------------------------------------------------------------------------ */
     document.addEventListener('click', function (e) {
+      /* Настоящие заказы со столов */
+      var rr = e.target.closest('[data-rready]'), rt = e.target.closest('[data-rtaken]');
+      if (rr || rt) {
+        var parts = (rr || rt).getAttribute(rr ? 'data-rready' : 'data-rtaken').split('|');
+        T.setItem(venue.id, parts[0], Number(parts[1]), rr ? 'ready' : 'taken');
+        renderLists();
+        return;
+      }
       var ready = e.target.closest('[data-ready]');
       if (ready) {
         var id = Number(ready.getAttribute('data-ready'));
@@ -306,11 +400,13 @@
        Новый заказ каждые 25 настоящих секунд (≈ 4 минуты смены),
        но не больше 6 заказов на экране — чтобы демо не захлебнулось.
        ------------------------------------------------------------------------ */
-    setInterval(function () {
+    if (!LIVE) setInterval(function () {
       if (orders.length < 6) { addOrder(0); renderLists(); }
     }, 25000);
 
     setInterval(tick, 1000);
+    T.onChange(renderLists);
+    T.startSync(venue.id);   // рабочий режим: заказы приходят из базы
     renderLists();
   </script>
 </body>
