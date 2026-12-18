@@ -54,6 +54,8 @@
     </div>
   </div>
 
+  <div class="hs-pace" id="hsPace"></div>
+
   <main class="hs">
     <section class="hs-plan-col">
       <div class="hs-plan-head">
@@ -615,7 +617,52 @@
       change(id, patch);
     }
 
+    /* Темп посадки: сколько гостей приходит в каждые 15 минут и лимит для заявок с сайта.
+       Пик в 19:00 на 40 человек — кухня не успеет; лимит разводит гостей по соседним окнам. */
+    var paceCfg = null;
+    function renderPace() {
+      var host = document.getElementById('hsPace');
+      if (!OrynStore.paceInfo) { host.hidden = true; return; }
+      OrynStore.paceInfo(venue.id, state.date).then(function (info) {
+        var sig = state.date + JSON.stringify(info);
+        if (sig === paceCfg) return;   // ничего не поменялось — не трогаем открытый список
+        paceCfg = sig;
+        var keys = Object.keys(info.used).sort();
+        var peak = keys.reduce(function (m, k) { return Math.max(m, info.used[k]); }, 0);
+        var top = Math.max(peak, info.max || 0, 1);
+        var opts = [0, 8, 10, 12, 15, 20, 25, 30, 40].map(function (n) {
+          return '<option value="' + n + '"' + (n === info.max ? ' selected' : '') + '>' + (n ? 'до ' + n + ' гостей' : 'без лимита') + '</option>';
+        });
+        if (info.max && [0, 8, 10, 12, 15, 20, 25, 30, 40].indexOf(info.max) === -1) opts.push('<option value="' + info.max + '" selected>до ' + info.max + ' гостей</option>');
+        host.innerHTML =
+          '<div class="hs-pace-set"><b>Темп посадки</b>' +
+            '<label>Заявок с сайта на каждые <select id="hsPaceStep"><option value="15"' + (info.step === 15 ? ' selected' : '') + '>15 минут</option>' +
+            '<option value="30"' + (info.step === 30 ? ' selected' : '') + '>30 минут</option></select></label>' +
+            '<label><select id="hsPaceMax" aria-label="Лимит гостей">' + opts.join('') + '</select></label>' +
+            '<small>Когда окно заполнено, гость на сайте видит «нет мест» и выбирает соседнее время. Вы по телефону сажаете без ограничений.</small>' +
+          '</div>' +
+          (keys.length ? '<div class="hs-pace-bars" aria-label="Гостей по времени прихода">' + keys.map(function (k) {
+            var n = info.used[k], over = info.max && n > info.max, full = info.max && n >= info.max;
+            return '<div class="hs-pace-bar' + (over ? ' over' : full ? ' full' : '') + '" title="' + k + ': ' + n + ' гостей">' +
+                     '<div class="hs-pace-col"><i style="height:' + Math.max(8, Math.round(n / top * 100)) + '%"></i>' +
+                     (info.max ? '<em style="bottom:' + Math.round(info.max / top * 100) + '%"></em>' : '') + '</div>' +
+                     '<b>' + n + '</b><span>' + k + '</span></div>';
+          }).join('') + '</div>'
+            : '<div class="hs-pace-empty">На этот день броней пока нет.</div>');
+        function save() {
+          var max = Number(document.getElementById('hsPaceMax').value), step = Number(document.getElementById('hsPaceStep').value);
+          OrynStore.paceSet(venue.id, max, step).then(function () {
+            toast(max ? 'Лимит: до ' + max + ' гостей на ' + step + ' минут для заявок с сайта' : 'Лимит снят');
+            paceCfg = null; renderPace();
+          }).catch(function (e) { toast('Не сохранилось: ' + e.message); });
+        }
+        document.getElementById('hsPaceMax').onchange = save;
+        document.getElementById('hsPaceStep').onchange = save;
+      });
+    }
+
     function render() {
+      renderPace();
       renderKpis();
       renderPlan();
       renderFilters();

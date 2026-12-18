@@ -3939,3 +3939,24 @@ body.has-cart .action-bar { display: none; }
 .gb-stats-2 { grid-template-columns: 1fr 1fr; margin-top: 8px; }
 .gb-tags i.buy { background: #E8F0F8; color: #1F3B66; }
 .gb-buy { grid-template-columns: 0.9fr 2fr auto; }
+
+/* --- Лимит гостей на 15 минут --- */
+.pace-note { margin: 4px 0 12px; padding: 10px 12px; background: #FFF6E5; color: #6B4A12; font-size: 14px; line-height: 1.45; }
+.pace-note .link-more { border: 0; background: none; padding: 0; font: inherit; color: var(--red); text-decoration: underline; cursor: pointer; }
+.fp-chip.fp-time.pace small { color: #8A5300; }
+.hs-pace { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 28px; padding: 14px var(--gut); border-bottom: 1px solid var(--border); background: var(--surface, #fff); }
+.hs-pace[hidden] { display: none; }
+.hs-pace-set { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; max-width: 520px; font-size: 14px; }
+.hs-pace-set b { color: var(--red); font-family: var(--serif); font-size: 20px; font-weight: 500; }
+.hs-pace-set select { min-height: 36px; padding: 0 8px; border: 1px solid var(--border); background: #fff; font: inherit; }
+.hs-pace-set small { flex-basis: 100%; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.hs-pace-bars { display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; padding-bottom: 2px; }
+.hs-pace-empty { color: var(--muted); font-size: 14px; }
+.hs-pace-bar { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 40px; font-size: 11px; color: var(--muted); }
+.hs-pace-col { position: relative; width: 22px; height: 60px; background: var(--sand); }
+.hs-pace-col i { position: absolute; left: 0; right: 0; bottom: 0; background: #1D9E75; }
+.hs-pace-col em { position: absolute; left: -4px; right: -4px; border-top: 2px dashed var(--red); }
+.hs-pace-bar.full .hs-pace-col i { background: #E08A2E; }
+.hs-pace-bar.over .hs-pace-col i { background: #C0392B; }
+.hs-pace-bar b { color: var(--text); font-size: 13px; font-weight: 500; }
+.fp-chip.fp-time.on.pace small { color: #F3C98B; }

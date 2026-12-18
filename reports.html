@@ -371,6 +371,7 @@
       if (x.action === 'guest.erase')   return 'Данные гостя ···' + (d.phone_tail || '') + ' удалены по просьбе гостя (броней: ' + (d.bookings || 0) + ')';
       if (x.action === 'guests.export') return 'Выгрузка базы гостей в файл' + (d.rows ? ' (' + d.rows + ' строк)' : '');
       if (x.action === 'report.export') return 'Выгрузка отчёта по броням' + (d.rows ? ' (' + d.rows + ' строк)' : '');
+      if (x.action === 'pace.set')      return d.max ? 'Темп посадки: до ' + d.max + ' гостей на ' + (d.step || 15) + ' минут для заявок с сайта' : 'Темп посадки: лимит снят';
       if (x.action === 'staff.login')   return 'Вход в систему';
       if (x.action === 'staff.logout')  return 'Выход из системы';
       if (x.action === 'retention.purge') return 'Плановая очистка: обезличено старых броней — ' + (d.bookings || 0);
