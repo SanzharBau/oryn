@@ -16,7 +16,8 @@ import { chromium } from 'playwright';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
-  '.jpg': 'image/jpeg', '.png': 'image/png', '.mp4': 'video/mp4', '.woff2': 'font/woff2', '.json': 'application/json' };
+  '.jpg': 'image/jpeg', '.png': 'image/png', '.mp4': 'video/mp4', '.woff2': 'font/woff2', '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json' };
 
 let failed = 0;
 const ok = (name) => console.log('  ✓ ' + name);
@@ -42,6 +43,13 @@ await check('ссылки на свои файлы в ' + htmlFiles.length + ' �
 await check('нет чужих серверов шрифтов', () => {
   const hit = htmlFiles.filter((f) => /fonts\.(googleapis|gstatic)\.com/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
   assert(!hit.length, hit.join(', '));
+});
+await check('приложение: manifest и значки на месте, на всех страницах есть ссылка', () => {
+  const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8'));
+  assert(m.name && m.icons.some((i) => i.sizes === '512x512') && m.icons.some((i) => i.purpose === 'maskable'), 'manifest неполный');
+  for (const i of m.icons) assert(fs.existsSync(path.join(ROOT, i.src)), 'нет значка ' + i.src);
+  const miss = htmlFiles.filter((f) => f !== 'offline.html' && !fs.readFileSync(path.join(ROOT, f), 'utf8').includes('manifest.webmanifest'));
+  assert(!miss.length, 'нет ссылки на manifest: ' + miss.join(', '));
 });
 await check('в config.js нет секретного ключа', () => {
   const c = fs.readFileSync(path.join(ROOT, 'config.js'), 'utf8');
@@ -79,6 +87,52 @@ for (const url of PAGES) await check(url, async () => {
   const p = await page(); await open(p, url);
   assert(!p.errors.length, p.errors[0]);
   assert((await p.evaluate(() => document.body.innerText.length)) > 80, 'страница пустая');
+  await p.context().close();
+});
+
+console.log('Кнопка брони для сайта заведения');
+await check('widget.js на чужом сайте: плавающая кнопка и своя кнопка ведут на карту зала с меткой widget', async () => {
+  const p = await page();
+  await p.goto(BASE + 'index.html');
+  await p.setContent('<html><body><a id="mine" href="#">Бронь</a>' +
+    '<script src="' + BASE + 'widget.js" data-venue="circus" data-text="Бронь стола" data-color="#8B1E2D"></script>' +
+    '<script src="' + BASE + 'widget.js" data-venue="circus" data-inline="#mine"></script></body></html>');
+  await p.waitForSelector('#oryn-book-btn');
+  const href = await p.getAttribute('#oryn-book-btn', 'href');
+  assert(href.startsWith(BASE + 'venue.html?id=circus&src=widget'), 'ссылка кнопки: ' + href);
+  assert((await p.textContent('#oryn-book-btn')) === 'Бронь стола', 'свой текст');
+  assert((await p.getAttribute('#mine', 'href')) === href, 'своя кнопка заведения');
+  await p.context().close();
+});
+await check('отчёт: код кнопки для сайта и предпросмотр', async () => {
+  const p = await page(); await open(p, 'reports.html?id=circus');
+  await p.click('[data-tab="links"]');
+  assert((await p.inputValue('.rp-widget textarea')).includes('widget.js" data-venue="circus"'), 'код кнопки');
+  await p.click('#rpWidgetTry'); await p.waitForSelector('#oryn-book-btn');
+  assert(!p.errors.length, p.errors[0]);
+console.log('Приложение без интернета (PWA)');
+await check('после первого визита главная и страница заведения открываются без сети, личные ссылки не сохраняются', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
+  const p = await ctx.newPage();
+  await p.goto(BASE + 'index.html');
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  await p.reload(); await p.waitForTimeout(600);
+  await p.goto(BASE + 'venue.html?id=circus'); await p.waitForTimeout(900);
+  await p.goto(BASE + 'booking.html?id=circus&b=secret'); await p.waitForTimeout(500);
+  await ctx.setOffline(true);
+  await p.goto(BASE + 'index.html'); await p.waitForTimeout(600);
+  assert((await p.evaluate(() => document.body.innerText.length)) > 200, 'главная без сети пустая');
+  await p.goto(BASE + 'venue.html?id=doner'); await p.waitForTimeout(900);
+  assert(/Донер/.test(await p.evaluate(() => document.body.innerText)), 'страница заведения без сети');
+  await p.goto(BASE + 'booking.html?id=circus&b=secret'); await p.waitForTimeout(400);
+  assert(/Нет интернета/.test(await p.evaluate(() => document.body.innerText)), 'личная ссылка взята из копии');
+  await p.goto(BASE + 'group.html?x=1'); await p.waitForTimeout(400);
+  await ctx.close();
+console.log('Узкий телефон (320 px): страница не уезжает вбок');
+for (const url of PAGES) await check('320 px ' + url, async () => {
+  const p = await page({ viewport: { width: 320, height: 640 } }); await open(p, url);
+  const w = await p.evaluate(() => Math.max(document.documentElement.scrollWidth, window.innerWidth));
+  assert(w <= 321, 'ширина ' + w + ' px — появляется прокрутка вбок');
   await p.context().close();
 });
 

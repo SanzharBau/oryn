@@ -152,7 +152,7 @@ function depositFor(venue, b) {
 var CHANNELS = {
   instagram: 'Instagram', '2gis': '2ГИС', google: 'Google', yandex: 'Яндекс', whatsapp: 'WhatsApp',
   telegram: 'Telegram', tiktok: 'TikTok', qr: 'QR-код', 'qr-table': 'QR на столе', 'qr-door': 'QR на входе',
-  site: 'Сайт заведения', direct: 'Прямой заход'
+  site: 'Сайт заведения', widget: 'Кнопка на сайте заведения', direct: 'Прямой заход'
 };
 function channelName(c) {
   if (CHANNELS[c]) return CHANNELS[c];
@@ -1977,6 +1977,7 @@ function renderFooter(host) {
       /* Год берём текущий, а не пишем в данные — иначе он устареет 1 января */
       '<div class="footer-note">© ' + new Date().getFullYear() + ' ' + esc(platform.name) + '. ' +
         esc(data.note || '') + '</div>' +
+      '<a class="footer-up footer-install" href="#" data-install hidden>Установить приложение</a>' +
       '<a class="footer-up" href="#">Наверх &uarr;</a>' +
     '</div>';
 
@@ -2356,6 +2357,7 @@ function initVenuePage(page) {
   renderSidebar(venue);         // меню под шапкой для телефона
   createBookingModal(venue);
   renderFooter(document.getElementById('siteFooter'));
+  if (window.OrynInstall) OrynInstall.show();
 
   /* Кнопки в правом нижнем углу: бронь всегда под рукой */
   renderActionBar(hasHall(venue) ? [
@@ -2377,3 +2379,59 @@ function initVenuePage(page) {
 
   return venue;
 }
+
+/* ============================================================================
+   ПРИЛОЖЕНИЕ НА ТЕЛЕФОНЕ (PWA)
+   sw.js держит копию сайта на случай плохой связи. Кнопки с атрибутом
+   data-install появляются, только когда сайт можно поставить как приложение:
+   Android/Chrome — системное окно установки, iPhone — подсказка
+   «Поделиться → На экран „Домой“». В установленном приложении кнопки скрыты.
+   ============================================================================ */
+(function () {
+  if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
+  window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+})();
+
+var OrynInstall = (function () {
+  var deferred = null;
+  var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.MSStream;
+
+  function show() {
+    if (standalone) return;
+    var can = !!deferred || ios;
+    document.querySelectorAll('[data-install]').forEach(function (el) { el.hidden = !can; });
+  }
+  function hint(el) {
+    var box = document.getElementById('installHint');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'installHint';
+      box.className = 'install-hint';
+      box.setAttribute('role', 'dialog');
+      box.innerHTML = '<b>' + tx('Как установить на iPhone') + '</b>' +
+        '<ol><li>' + tx('Нажмите «Поделиться» внизу Safari') + '</li>' +
+        '<li>' + tx('Выберите «На экран „Домой“»') + '</li>' +
+        '<li>' + tx('Нажмите «Добавить»') + '</li></ol>' +
+        '<button type="button" class="btn btn-small">' + tx('Понятно') + '</button>';
+      box.querySelector('button').addEventListener('click', function () { box.remove(); });
+      document.body.appendChild(box);
+    }
+  }
+  function install(el) {
+    if (deferred) {
+      deferred.prompt();
+      deferred.userChoice.then(function () { deferred = null; show(); });
+    } else if (ios) hint(el);
+  }
+
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferred = e; show(); });
+  window.addEventListener('appinstalled', function () { deferred = null; standalone = true;
+    document.querySelectorAll('[data-install]').forEach(function (el) { el.hidden = true; }); });
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest && e.target.closest('[data-install]');
+    if (el) { e.preventDefault(); install(el); }
+  });
+  document.addEventListener('DOMContentLoaded', show);
+  return { show: show, isStandalone: function () { return standalone; } };
+})();

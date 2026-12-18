@@ -3,6 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0C1E30">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-title" content="Orын">
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
   <title>Отчёт по броням</title>
@@ -309,6 +314,24 @@
       return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
     }
 
+    /* Кнопка брони для сайта заведения: одна строка кода (widget.js) */
+    function widgetCode() {
+      var src = siteUrl('widget', {}).replace(/\.html$/, '.js');
+      return '<script src="' + src + '" data-venue="' + venue.id + '" async><\/script>';
+    }
+    function widgetHtml() {
+      var code = widgetCode();
+      return '<div class="rp-widget">' +
+        '<h3 class="kds-sub">Кнопка брони на ваш сайт</h3>' +
+        '<p class="rp-note">Вставьте эту строку на свой сайт (Tilda, Wix, WordPress, Taplink — блок «HTML-код»). ' +
+        'В углу появится кнопка «Забронировать стол», она откроет вашу карту зала. Брони с неё в отчёте помечены «Кнопка на сайте заведения».</p>' +
+        '<textarea readonly rows="2" aria-label="Код кнопки брони">' + esc(code) + '</textarea>' +
+        '<div class="rp-link-btns"><button type="button" class="btn btn-small" data-copy="' + esc(code) + '">Скопировать код</button>' +
+        '<button type="button" class="btn btn-ghost btn-small" id="rpWidgetTry">Показать кнопку здесь</button></div>' +
+        '<p class="rp-note" style="margin-top:10px">Свой текст и цвет: добавьте <code>data-text="Бронь стола"</code> и <code>data-color="#8B1E2D"</code>. ' +
+        'Чтобы бронь открывала ваша собственная кнопка: <code>data-inline="#idКнопки"</code>.</p></div>';
+    }
+
     function renderLinks() {
       var host = document.getElementById('rpPane');
       document.getElementById('rpCount').textContent = LINKS.length;
@@ -323,13 +346,20 @@
             '<input type="text" readonly value="' + esc(url) + '" aria-label="Ссылка: ' + l[1] + '">' +
             '<div class="rp-link-btns"><button type="button" class="btn btn-small" data-copy="' + esc(url) + '">Скопировать</button>' +
             '<button type="button" class="btn btn-ghost btn-small" data-dl="' + l[0] + '">Скачать QR</button></div></div>';
-        }).join('') + '</div>';
+        }).join('') + '</div>' + widgetHtml();
 
+      document.getElementById('rpWidgetTry').onclick = function () {
+        if (document.getElementById('oryn-book-btn')) { toast('Кнопка уже в правом нижнем углу'); return; }
+        var sc = document.createElement('script');
+        sc.src = 'widget.js'; sc.setAttribute('data-venue', venue.id);
+        document.body.appendChild(sc);
+        toast('Так кнопка будет выглядеть на вашем сайте — справа внизу');
+      };
       host.querySelectorAll('[data-copy]').forEach(function (b) {
         b.onclick = function () {
           var url = b.getAttribute('data-copy');
-          (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () { toast('Ссылка скопирована'); })
-            .catch(function () { var i = b.closest('.rp-link').querySelector('input'); i.focus(); i.select(); toast('Выделили ссылку — скопируйте её'); });
+          (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () { toast(/^<script/.test(url) ? 'Код скопирован — вставьте его на свой сайт' : 'Ссылка скопирована'); })
+            .catch(function () { var i = (b.closest('.rp-link') || b.closest('.rp-widget')).querySelector('input, textarea'); i.focus(); i.select(); toast('Выделили ссылку — скопируйте её'); });
         };
       });
       host.querySelectorAll('[data-dl]').forEach(function (b) {
