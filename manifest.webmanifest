@@ -4,6 +4,8 @@
   "description": "Брони столов с картой зала, предзаказ и заказ со стола в заведениях Астаны.",
   "lang": "ru",
   "dir": "ltr",
+  "id": "./",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
