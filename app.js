@@ -152,7 +152,7 @@ function depositFor(venue, b) {
 var CHANNELS = {
   instagram: 'Instagram', '2gis': '2ГИС', google: 'Google', yandex: 'Яндекс', whatsapp: 'WhatsApp',
   telegram: 'Telegram', tiktok: 'TikTok', qr: 'QR-код', 'qr-table': 'QR на столе', 'qr-door': 'QR на входе',
-  site: 'Сайт заведения', direct: 'Прямой заход'
+  site: 'Сайт заведения', widget: 'Кнопка на сайте заведения', direct: 'Прямой заход'
 };
 function channelName(c) {
   if (CHANNELS[c]) return CHANNELS[c];
