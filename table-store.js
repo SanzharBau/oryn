@@ -60,6 +60,8 @@ var TableService = (function () {
     if (booking) o.booking = { id: booking.id || '', date: booking.date || '', time: booking.time || '' };
     s.orders.push(o);
     save(venueId, s);
+    if (booking && booking.id) ledgerAdd(venueId, { kind: 'dishes', bookingId: booking.id, amount: sumItems(o.items), ref: o.id,
+      text: 'Блюда к брони: ' + o.items.map(function (i) { return i.name + ' × ' + i.qty; }).join(', ') });
     return o;
   }
   function setOrder(venueId, id, status) {
@@ -132,6 +134,7 @@ var TableService = (function () {
                  status: 'unpaid', createdAt: Date.now(), validUntil: until.toISOString().slice(0, 10), history: [] };
     all.push(gift);
     write(giftKey(venueId), all);
+    if (gift.buyerPhone) ledgerAdd(venueId, { kind: 'gift', phone: gift.buyerPhone, amount: gift.amount, ref: gift.code, text: 'Сертификат ' + gift.code });
     return gift;
   }
   function getGift(venueId, code) {
@@ -188,6 +191,19 @@ var TableService = (function () {
     return true;
   }
 
+  /* ---------------- Журнал гостя (для единой карточки гостя) ----------------
+     Заказы навынос живут в хранилище сутки, поэтому в журнал пишем короткую
+     запись при оформлении: кто (телефон), что, на какую сумму. Карточка гостя
+     на экране хостес собирает из журнала всё, что гость делал у заведения. */
+  function ledgerKey(venueId) { return 'oryn.ledger.' + venueId; }
+  function ledgerAdd(venueId, e) {
+    var all = read(ledgerKey(venueId), []);
+    if (e.ref && all.some(function (x) { return x.ref === e.ref && x.kind === e.kind; })) return;
+    all.push(Object.assign({ ts: Date.now() }, e));
+    write(ledgerKey(venueId), all.slice(-500));
+  }
+  function ledger(venueId) { return read(ledgerKey(venueId), []); }
+
   /* Обновление экранов: своя вкладка — сразу, соседние — через storage */
   function onChange(fn) { listeners.push(fn); }
   window.addEventListener('storage', function (e) {
@@ -198,7 +214,7 @@ var TableService = (function () {
     load: load, addOrder: addOrder, setOrder: setOrder, bill: bill, openTables: openTables, closeTable: closeTable,
     addCall: addCall, setCall: setCall, tableCalls: tableCalls,
     createGift: createGift, getGift: getGift, giftPaid: giftPaid, redeemGift: redeemGift, gifts: gifts, normCode: normCode,
-    stamps: stamps, addStamp: addStamp, useReward: useReward,
+    stamps: stamps, addStamp: addStamp, useReward: useReward, ledgerAdd: ledgerAdd, ledger: ledger,
     onChange: onChange, money: money, priceNum: priceNum, clock: clock, sumItems: sumItems
   };
 })();

@@ -98,6 +98,7 @@
     var ST = { 'new': 'Ждёт подтверждения', cooking: 'Готовится', served: 'Подано', pre: 'Ждёт вашего прихода' };
 
     document.getElementById('tbVenue').textContent = venue.name;
+    document.getElementById('tbWhere').insertAdjacentHTML('afterend', ' ' + langSwitchHtml());
     document.title = venue.name + ' — ' + (PRE ? 'блюда к брони' : 'стол ' + TABLE);
 
     if (!cfg || (!TABLE && !PRE) || (PRE && !cfg.preorder)) {

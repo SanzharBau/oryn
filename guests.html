@@ -76,6 +76,7 @@
   <script src="app.js"></script>
   <script src="config.js"></script>
   <script src="bookings-store.js"></script>
+  <script src="table-store.js"></script>
   <script>
     var venue = getVenue();
     document.title = 'База гостей — ' + venue.name;
@@ -130,8 +131,39 @@
       { id: 'regular', text: 'Постоянные',     test: function (g) { return g.visits >= 3; } },
       { id: 'bday',    text: 'Именинники',     test: function (g) { var n = daysToBirthday(g.birthday); return n !== null && n <= BDAY_DAYS; } },
       { id: 'lost',    text: 'Давно не были',  test: function (g) { var d = daysSince(g.lastVisit); return g.visits > 0 && d !== null && d >= 30 && !g.upcoming; } },
-      { id: 'noshow',  text: 'Не приходили',   test: function (g) { return g.noShows > 0; } }
+      { id: 'noshow',  text: 'Не приходили',   test: function (g) { return g.noShows > 0; } },
+      { id: 'orders',  text: 'Заказывали',     test: function (g) { return g.purchases && g.purchases.length > 0; } }
     ];
+
+    /* ЕДИНАЯ КАРТОЧКА: к броням добавляем всё остальное, что гость делал у заведения —
+       заказы навынос, блюда к броням, купленные сертификаты (журнал в table-store.js).
+       Гостей, которые только заказывали навынос, тоже показываем. */
+    var KIND = { takeaway: 'Навынос', dishes: 'Блюда к брони', gift: 'Сертификат' };
+    function enrich(list) {
+      var byKey = {};
+      list.forEach(function (g) { g.purchases = []; byKey[g.key] = g; });
+      var byBooking = {};
+      list.forEach(function (g) { g.bookings.forEach(function (b) { byBooking[b.id] = g; }); });
+      TableService.ledger(venue.id).forEach(function (e) {
+        var g = e.bookingId ? byBooking[e.bookingId] : null;
+        if (!g && e.phone) {
+          var k = OrynStore.phoneKey(e.phone);
+          g = byKey[k];
+          if (!g && k) {
+            g = byKey[k] = { key: k, name: e.name || 'Гость', phone: e.phone, visits: 0, noShows: 0, cancels: 0, upcoming: 0, guestsSum: 0,
+              firstVisit: null, lastVisit: null, scores: [], bookings: [], tags: [], birthday: null, notes: '', avgGuests: 0, avgScore: null, purchases: [] };
+            list.push(g);
+          }
+        }
+        if (g) g.purchases.push(e);
+      });
+      list.forEach(function (g) {
+        g.purchases.sort(function (a, b) { return b.ts - a.ts; });
+        g.spent = g.purchases.reduce(function (s, e) { return s + (e.amount || 0); }, 0);
+        g.takeaways = g.purchases.filter(function (e) { return e.kind === 'takeaway'; }).length;
+      });
+      return list;
+    }
 
     function render() {
       var list = state.all;
@@ -180,7 +212,8 @@
           '<span class="gb-num"><b>' + g.visits + '</b><small>' + plural(g.visits, 'визит', 'визита', 'визитов') + '</small></span>' +
           '<span class="gb-num"><b>' + (g.lastVisit ? esc(prettyDate(g.lastVisit)) : '—') + '</b><small>последний</small></span>' +
           '<span class="gb-tags">' + g.tags.map(function (t) { return '<i class="' + (t === 'VIP' ? 'vip' : /Аллерг|глютен/i.test(t) ? 'warn' : '') + '">' + esc(t) + '</i>'; }).join('') +
-            (g.noShows ? '<i class="bad">не пришёл ×' + g.noShows + '</i>' : '') + '</span>' +
+            (g.noShows ? '<i class="bad">не пришёл ×' + g.noShows + '</i>' : '') +
+            (g.purchases && g.purchases.length ? '<i class="buy">' + g.purchases.length + ' заказ' + (g.purchases.length === 1 ? '' : 'ов') + ' · ' + TableService.money(g.spent) + '</i>' : '') + '</span>' +
         '</button>';
       }).join('') : '<p class="kds-empty">Никого не нашли.</p>';
       document.querySelectorAll('[data-key]').forEach(function (b) {
@@ -204,6 +237,9 @@
           '<div><b>' + (g.avgScore ? '★ ' + g.avgScore : '—') + '</b><span>оценка</span></div>' +
           '<div><b class="' + (g.noShows ? 'bad' : '') + '">' + g.noShows + '</b><span>не пришёл</span></div>' +
         '</div>' +
+        (g.purchases && g.purchases.length ? '<div class="gb-stats gb-stats-2">' +
+          '<div><b>' + g.purchases.length + '</b><span>заказов и покупок</span></div>' +
+          '<div><b>' + TableService.money(g.spent) + '</b><span>на сумму</span></div></div>' : '') +
         (g.noShows >= 2 ? '<div class="hs-review">Дважды не пришёл — для следующей брони лучше взять депозит.</div>' : '') +
         '<div class="field"><label>Теги</label><div class="gb-tagpick">' + TAGS.concat(g.tags.filter(function (t) { return TAGS.indexOf(t) === -1; })).map(function (t) {
           return '<button type="button" class="fp-chip' + (g.tags.indexOf(t) !== -1 ? ' on' : '') + '" data-tag="' + esc(t) + '">' + esc(t) + '</button>';
@@ -219,7 +255,12 @@
           (since !== null && since >= 30 ? '<a class="btn btn-ghost btn-small" href="' + comebackLink(g) + '" target="_blank" rel="noopener">Позвать снова</a>' : '') +
           '<a class="btn btn-ghost btn-small" href="' + waUrl(g.phone, 'Здравствуйте, ' + g.name + '! Это ' + venue.name + '.') + '" target="_blank" rel="noopener">WhatsApp</a>' +
         '</div>' +
-        '<h3 class="kds-sub">История</h3>' +
+        (g.purchases && g.purchases.length ? '<h3 class="kds-sub">Заказы и покупки</h3><div class="gb-history">' + g.purchases.slice(0, 20).map(function (e) {
+          var d = new Date(e.ts);
+          return '<div class="gb-h gb-buy"><span>' + esc(prettyDate(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'))) + '</span>' +
+            '<span>' + esc(e.text || KIND[e.kind] || '') + '</span><span class="gb-st">' + TableService.money(e.amount || 0) + '</span></div>';
+        }).join('') + '</div>' : '') +
+        '<h3 class="kds-sub">Брони</h3>' +
         '<div class="gb-history">' + (g.bookings.length ? g.bookings.slice(0, 20).map(function (b) {
           var st = { done: 'был', seated: 'в зале', no_show: 'не пришёл', cancelled: 'отменил', 'new': 'заявка', confirmed: 'ждём', waitlist: 'лист ожидания' }[b.status] || b.status;
           return '<div class="gb-h"><span>' + esc(prettyDate(b.date)) + ', ' + esc(b.time) + '</span><span>' + b.guests + ' ' + guestWord(b.guests) +
@@ -301,7 +342,8 @@
         document.getElementById('gbTools').hidden = !(role === 'owner' || role === 'manager');
         return OrynStore.guestBook(venue.id);
       }).then(function (list) {
-        state.all = list;
+        state.all = enrich(list);
+        list = state.all;
         if (!state.open && location.hash.length > 1) state.open = location.hash.slice(1);   // пришли с экрана хостес
         if (!state.open) {   // по умолчанию открываем ближайшего именинника или самого частого гостя
           var b = list.filter(FILTERS[3].test).sort(function (a, c) { return daysToBirthday(a.birthday) - daysToBirthday(c.birthday); })[0];
@@ -325,6 +367,16 @@
       document.getElementById('gbDemo').hidden = false;
       OrynStore.seedDemo(venue, todayISO());
       OrynStore.seedHistory(venue);
+      /* Демо: у нескольких гостей уже есть заказы и покупки, чтобы показать единую карточку */
+      if (!TableService.ledger(venue.id).length) {
+        [['+7 701 555 12 40', 'Айгерим', 'takeaway', 8480, 'Навынос №412: Бургер «Ночной Иллюзионист» × 2'],
+         ['+7 701 555 12 40', 'Айгерим', 'gift', 20000, 'Сертификат OR-DEMO-0001'],
+         ['+7 701 733 20 14', 'Гульнара', 'takeaway', 4590, 'Навынос №207: Бургер «Ночной Иллюзионист»'],
+         ['+7 777 100 20 30', 'Руслан', 'takeaway', 12970, 'Навынос №733: Томлёная конина × 1, Цыплёнок Факира × 1']
+        ].forEach(function (r, i) {
+          TableService.ledgerAdd(venue.id, { kind: r[2], phone: r[0], name: r[1], amount: r[3], text: r[4], ref: 'demo-' + i, ts: Date.now() - (i + 1) * 86400000 * 3 });
+        });
+      }
     }
     if (OrynStore.signedIn()) load(); else document.getElementById('gbLogin').classList.add('open');
     OrynStore.onChange(load);

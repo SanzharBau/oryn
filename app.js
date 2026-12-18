@@ -1,3 +1,4 @@
+if (typeof tx === 'undefined') { window.tx = function (t) { return String(t == null ? '' : t); }; }
 /* ============================================================================
    app.js — ДВИЖОК ПЛАТФОРМЫ
    ----------------------------------------------------------------------------
@@ -271,7 +272,7 @@ function applyTheme(theme) {
    всё, что не влезло, уходит в последнюю. Ширину строк задаёт CSS
    по классам hl-1, hl-2, hl-3. */
 function heroTitleHtml(text) {
-  var words = String(text || '').split(/\s+/).filter(Boolean);
+  var words = tx(text || '').split(/\s+/).filter(Boolean);
   var lines = words.length <= 3 ? words : [words[0], words[1], words.slice(2).join(' ')];
 
   /* Каждая буква — в своём span с порядковым номером --i: CSS проявляет
@@ -294,7 +295,7 @@ function heroBadgeHtml(text) {
   return '<div class="hero-badge" aria-hidden="true">' +
       '<svg class="ring" viewBox="0 0 136 136">' +
         '<defs><path id="' + id + '" d="M68,68 m-52,0 a52,52 0 1,1 104,0 a52,52 0 1,1 -104,0"/></defs>' +
-        '<text><textPath href="#' + id + '" textLength="320">' + esc(text) + '</textPath></text>' +
+        '<text><textPath href="#' + id + '" textLength="320">' + esc(tx(text)) + '</textPath></text>' +
       '</svg>' +
       LOGO_SVG +
     '</div>';
@@ -1829,6 +1830,15 @@ function nutritionHtml(nutrition) {
    Экранируем сначала весь текст, потом оборачиваем уже безопасные куски:
    в обратном порядке экранирование съело бы сами теги. */
 function highlightHtml(text, words) {
+  /* EN / ҚАЗ: переводим описание целиком, а жирным выделяем перевод ключевых слов, если он нашёлся в тексте */
+  if (typeof ORYN_LANG !== 'undefined' && ORYN_LANG !== 'ru') {
+    var tr = esc(tx(text || ''));
+    (words || []).forEach(function (word) {
+      var tw = esc(tx(word));
+      if (tw !== esc(word) && tr.indexOf(tw) !== -1) tr = tr.replace(tw, '<b>' + tw + '</b>');
+    });
+    return tr;
+  }
   var out = esc(text || '');
   (words || []).forEach(function (word) {
     out = out.replace(esc(word), '<b>' + esc(word) + '</b>');

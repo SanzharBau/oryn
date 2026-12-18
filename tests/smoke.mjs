@@ -215,6 +215,31 @@ await check('сертификат: оформить → оплата пришл�
   await p.context().close();
 });
 
+console.log('Единая карточка гостя и английский язык');
+await check('карточка гостя: навынос и сертификат попадают к гостю по телефону', async () => {
+  const p = await page(); await open(p, 'guests.html?id=circus');
+  await p.click('[data-f="orders"]'); await p.waitForTimeout(200);
+  const rows = await p.$$eval('.gb-row', (r) => r.map((x) => x.textContent));
+  assert(rows.length >= 3, 'гостей с заказами: ' + rows.length);
+  await p.locator('.gb-row:has-text("Айгерим")').dispatchEvent('click');
+  const card = await p.textContent('#gbCard');
+  assert(card.includes('Заказы и покупки') && card.includes('Сертификат OR-DEMO-0001') && card.includes('Навынос №412'), 'нет заказов в карточке');
+  assert(rows.some((r) => r.includes('Руслан')), 'гость без брони, только навынос, не показан');
+  assert(!p.errors.length, p.errors[0]);
+  await p.context().close();
+});
+await check('английский: переключатель EN переводит стол и сертификат', async () => {
+  const p = await page(); await open(p, 'table.html?id=circus&t=Д5&lang=en');
+  const txt = await p.textContent('body');
+  assert(txt.includes('Call the waiter') && txt.includes('My bill'), 'нет перевода на столе');
+  await open(p, 'gift.html?id=circus');
+  assert((await p.textContent('body')).includes('Gift card'), 'нет перевода сертификата');
+  await open(p, 'index.html?lang=ru');
+  assert(!(await p.textContent('body')).includes('Gift card'), 'язык не вернулся на русский');
+  assert(!p.errors.length, p.errors[0]);
+  await p.context().close();
+});
+
 console.log('Замок служебных экранов (база подключена, поддельный сервер)');
 async function livePage(role) {
   const p = await page();

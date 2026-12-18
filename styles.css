@@ -3934,3 +3934,8 @@ body.has-cart .action-bar { display: none; }
 .my-loyal .tb-stamps { margin: 6px 0; }
 .done .done-pre { width: 100%; margin-top: 10px; }
 .tb [hidden], .tb-cart[hidden] { display: none !important; }
+
+/* Единая карточка гостя */
+.gb-stats-2 { grid-template-columns: 1fr 1fr; margin-top: 8px; }
+.gb-tags i.buy { background: #E8F0F8; color: #1F3B66; }
+.gb-buy { grid-template-columns: 0.9fr 2fr auto; }
