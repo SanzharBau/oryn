@@ -36,7 +36,7 @@
     var root = document.getElementById('gfRoot');
     var money = TableService.money;
     var DESIGNS = { classic: 'Классика', birthday: 'С днём рождения', love: 'Для двоих', thanks: 'Спасибо' };
-    document.getElementById('gfVenue').textContent = venue.name;
+    document.getElementById('gfVenue').innerHTML = esc(venue.name) + ' ' + langSwitchHtml();
     var code = new URLSearchParams(location.search).get('c');
 
     if (!cfg) {

@@ -1,5 +1,5 @@
 /* ============================================================================
-   I18N.JS — русский и казахский на страницах гостя
+   I18N.JS — русский, казахский и английский на страницах гостя
    ----------------------------------------------------------------------------
    Как работает: страница рисуется по-русски, как и раньше. Если гость
    выбрал «ҚАЗ», переводчик проходит по тексту страницы и заменяет
@@ -23,7 +23,7 @@
 var ORYN_LANG = (function () {
   try {
     var q = new URLSearchParams(location.search).get('lang');
-    if (q === 'kz' || q === 'ru') { localStorage.setItem('oryn.lang', q); return q; }
+    if (q === 'kz' || q === 'ru' || q === 'en') { localStorage.setItem('oryn.lang', q); return q; }
     return localStorage.getItem('oryn.lang') || 'ru';
   } catch (e) { return 'ru'; }
 })();
@@ -38,6 +38,15 @@ var I18N_KEYS = {
     'wl.doneText': 'Как только стол освободится, администратор напишет вам в WhatsApp.',
     'bk.doneTitle': 'Заявка принята',
     'bk.doneText': 'Администратор свяжется с вами для подтверждения.'
+  },
+  en: {
+    'wl.title': 'Waitlist',
+    'wl.text': 'No tables are free at this time. Leave your number: if someone cancels, we will message you on WhatsApp right away.',
+    'wl.btn': 'Join the waitlist',
+    'wl.doneTitle': 'You are on the waitlist',
+    'wl.doneText': 'As soon as a table frees up, the host will message you on WhatsApp.',
+    'bk.doneTitle': 'Request received',
+    'bk.doneText': 'The host will contact you to confirm.'
   },
   kz: {
     'wl.title': 'Күту тізімі',
@@ -235,14 +244,156 @@ var KZ_RULES = [
   [/(\d+) из (\d+)/g, '$1 / $2']
 ];
 
+/* Русская фраза → английская. Сделано без носителя языка: перед запуском стоит показать
+   англоговорящему сотруднику. Тексты заведения из venues.js (история, меню, отзывы) не переводятся. */
+var EN = {
+  /* шапка, навигация, подвал */
+  'Карта зала': 'Floor plan', 'Меню': 'Menu', 'События': 'Events', 'Контакты': 'Contacts',
+  'Обзор': 'Overview', 'Отзывы': 'Reviews', 'Фото': 'Photos', 'Детали': 'Details', 'Банкеты': 'Banquets',
+  'Забронировать стол': 'Book a table', 'Забронировать': 'Book', 'Смотреть меню': 'See the menu',
+  'Полное меню': 'Full menu', 'Заказать навынос': 'Order takeaway',
+  'бронь без звонков': 'booking without calls', 'Другие заведения': 'Other venues', 'Как добраться': 'Get directions',
+  'Акции': 'Offers', 'Акции заведения': 'Venue offers', 'Часы работы': 'Opening hours',
+  'Партнёрам': 'For partners', 'Наверх': 'Back to top', 'Банкеты и корпоративы': 'Banquets and corporate events',
+  'Афиша': 'Events', 'Подробнее': 'Learn more', 'Скоро': 'Soon', 'Найти заведение': 'Find a venue',
+  'Выбрать заведение': 'Choose a venue', 'Позвонить': 'Call', 'Мои брони': 'My bookings',
+  'Как это работает': 'How it works', 'Заведения': 'Venues',
+  'Бронирование столов в ресторанах Казахстана.': 'Table booking in restaurants of Kazakhstan.',
+
+  /* страница заведения */
+  'О заведении': 'About', 'Кухня': 'Cuisine', 'Гости о нас': 'Guests say', 'Атмосфера': 'Atmosphere',
+  'Как нас найти': 'How to find us', 'Адрес': 'Address', 'Время работы': 'Opening hours', 'Телефон': 'Phone',
+  'Средний чек': 'Average bill', 'Открыть в 2ГИС': 'Open in 2GIS', 'Ежедневно': 'Daily',
+  'Подарочный сертификат': 'Gift certificate', 'Сертификаты': 'Gift certificates', 'Сертификат': 'Certificate',
+  'Вся афиша города': 'All city events', '360° обзор зала': '360° hall tour', '360° обзор зала — после съёмки': '360° hall tour — after the shoot',
+
+  /* живая карта */
+  'Живая карта': 'Live plan', 'Выберите стол': 'Choose a table',
+  'Укажите гостей, дату и время — на плане подсветятся столы, которые свободны именно тогда':
+    'Set guests, date and time and the plan highlights the tables that are free then',
+  'Гостей': 'Guests', 'Дата': 'Date', 'Время': 'Time', 'Сегодня': 'Today', 'Завтра': 'Tomorrow',
+  'Сейчас': 'Now', 'сейчас': 'now', 'сегодня': 'today', 'завтра': 'tomorrow', 'нет мест': 'no seats',
+  'Весь зал': 'Whole hall', 'Диванная зона': 'Sofa area', 'Под люстрой': 'Under the chandelier',
+  'У окна': 'By the window', 'Бар': 'Bar', 'Свободен': 'Free', 'Занят': 'Taken',
+  'Скоро освободится': 'Frees up soon', 'Забронирован': 'Reserved',
+  'Не подходит по числу гостей': 'Does not fit the party size',
+  'Свободно сейчас на плане': 'Free now on the plan', 'Забронировать без выбора стола': 'Book without choosing a table',
+  'Без выбора стола': 'Any table', 'Свободен сейчас': 'Free now', 'Занят на это время': 'Taken at this time',
+  'Посадка': 'Seating', 'Вместимость': 'Capacity', 'Похожие свободные': 'Similar free tables',
+  'Стол': 'Table', 'стол': 'table',
+
+  /* форма брони */
+  'Бронирование стола': 'Table booking', 'Бронь стола': 'Table booking', 'Имя': 'Name',
+  'Как к вам обращаться': 'How should we call you', 'Пожелания': 'Requests', 'необязательно': 'optional',
+  'День рождения, детский стул, аллергия…': 'Birthday, high chair, allergies…',
+  'День рождения': 'Birthday', 'необязательно, пришлём подарок': 'optional, we will send a gift',
+  'Отправить заявку': 'Send request', 'Отправляем…': 'Sending…',
+  'Заявка принята': 'Request received', 'Администратор свяжется с вами для подтверждения': 'The host will contact you to confirm',
+  'Добавить в календарь': 'Add to calendar', 'Готово': 'Done', 'Выберите дату': 'Choose a date',
+  'Эта дата уже прошла': 'This date has passed', 'Введите имя': 'Enter your name',
+  'Введите телефон полностью': 'Enter the full phone number', 'Это время сегодня уже прошло': 'This time has already passed today',
+  'Позвать друзей': 'Invite friends', 'Все мои брони': 'All my bookings',
+  'Согласен(на) на обработку персональных данных': 'I agree to the processing of my personal data',
+  'Как мы их храним': 'How we store it',
+  'Отметьте согласие на обработку персональных данных': 'Please tick the consent to personal data processing',
+  'Этот стол только что заняли на это время. Выберите другой стол или время': 'This table was just taken for this time. Choose another table or time',
+  'Не получилось отправить заявку. Проверьте интернет и попробуйте ещё раз': 'Could not send the request. Check your connection and try again',
+  'или позвоните': 'or call', 'Заведение': 'Venue', 'Когда': 'When', 'Телефон': 'Phone',
+  'Выбрать блюда к приходу': 'Choose dishes for your arrival',
+
+  /* депозит */
+  'Депозит': 'Deposit', 'оплачен': 'paid', 'Оплатить в Kaspi': 'Pay in Kaspi',
+  'Чтобы закрепить стол, оплатите депозит': 'Pay the deposit to secure the table',
+  'Это не доплата: сумма войдёт в ваш счёт.': 'This is not an extra charge: the amount is deducted from your bill.',
+  'На это время нужен депозит': 'A deposit is required for this time',
+  'Ваша бронь и статус оплаты': 'Your booking and payment status',
+
+  /* бронь и отзыв */
+  'Ваша бронь': 'Your booking', 'Бронь не найдена': 'Booking not found', 'Бронь отменена': 'Booking cancelled',
+  'Отменить бронь': 'Cancel booking', 'Приду': 'I will come', 'Точно отменить? Нажмите ещё раз': 'Cancel for sure? Tap again',
+  'Выбрать другое время': 'Choose another time', 'Ждём вас!': 'See you soon!',
+  'Спасибо, что были у нас': 'Thank you for visiting', 'Оценить вечер': 'Rate your evening',
+  'Оцените вечер': 'Rate your evening', 'Как вам вечер?': 'How was your evening?',
+  'Очень плохо': 'Very bad', 'Плохо': 'Bad', 'Нормально': 'OK', 'Хорошо': 'Good', 'Отлично': 'Excellent',
+  'Спасибо!': 'Thank you!', 'Оставить отзыв в 2ГИС': 'Leave a review on 2GIS', 'Забронировать снова': 'Book again',
+  'Изменить время или гостей': 'Change time or guests', 'Перенести бронь': 'Reschedule booking',
+  'Подтвердить или отменить': 'Confirm or cancel', 'Открыть бронь': 'Open booking',
+  'Ждёт подтверждения': 'Awaiting confirmation', 'Подтверждена': 'Confirmed', 'Отменена': 'Cancelled',
+  'Вы подтвердили': 'You confirmed', 'Были в гостях': 'Visited', 'Впереди': 'Upcoming', 'Прошедшие': 'Past',
+  'Пока пусто': 'Nothing here yet', 'Предстоящих броней нет.': 'No upcoming bookings.',
+  'Забыть меня на этом телефоне': 'Forget me on this phone',
+  'Все': 'All', 'Открыто сейчас': 'Open now', 'Есть свободные столы': 'Tables available',
+  'Ваша ближайшая бронь': 'Your next booking', 'Заполнили по прошлой брони.': 'Filled in from your last booking.', 'Не вы?': 'Not you?',
+
+  /* банкеты */
+  'Шаг 1': 'Step 1', 'Шаг 2': 'Step 2', 'Шаг 3': 'Step 3', 'Шаг 4': 'Step 4', 'Шаг 5': 'Step 5',
+  'Когда и сколько гостей': 'When and how many guests', 'Начало': 'Start', 'Повод': 'Occasion',
+  'Где сядете': 'Where you sit', 'Меню на гостя': 'Menu per guest', 'Дополнительно': 'Extras',
+  'Ваш праздник': 'Your event', 'Итого': 'Total', 'На гостя': 'Per guest', 'Корпоратив': 'Corporate event',
+  'Выпускной': 'Graduation', 'Другое': 'Other', 'Заявка отправлена': 'Request sent',
+
+  /* лист ожидания, метки блюд */
+  'Лист ожидания': 'Waitlist', 'Встать в лист ожидания': 'Join the waitlist',
+  'Халяль': 'Halal', 'Вегетарианское': 'Vegetarian', 'Веган': 'Vegan', 'Детям': 'For kids', 'Острое': 'Spicy',
+  'Показать только': 'Show only', 'Исключить': 'Exclude', 'Глютен': 'Gluten', 'Молоко': 'Milk',
+  'Яйца': 'Eggs', 'Орехи': 'Nuts', 'Кунжут': 'Sesame', 'Нет в наличии': 'Sold out',
+  'Если есть аллергия, уточните у официанта.': 'If you have an allergy, ask your waiter.',
+
+  /* заказ навынос */
+  '+ В заказ': '+ Add to order', 'Ваш заказ': 'Your order', 'Корзина': 'Cart', 'Оформить заказ': 'Place order',
+  'Когда будете': 'When will you arrive', 'Как можно скорее': 'As soon as possible', 'Оплата': 'Payment',
+  'Картой онлайн': 'Card online', 'При получении': 'On pickup', 'Код выдачи': 'Pickup code',
+  'Заказ готов': 'Order ready', 'Готовится': 'Cooking', 'Я на месте': 'I am here',
+
+  /* заказ со стола */
+  'Позвать официанта': 'Call the waiter', 'Попросить счёт': 'Ask for the bill', 'Мой счёт': 'My bill',
+  'Добавить': 'Add', '+ Добавить': '+ Add', 'Убрать': 'Remove', 'Заказ на стол': 'Order for table',
+  'Отправить на кухню': 'Send to the kitchen', 'Отправить к брони': 'Send with the booking',
+  'Пожелания кухне': 'Notes for the kitchen', 'Без лука, соус отдельно…': 'No onions, sauce on the side…',
+  'Нет сегодня': 'Not today', 'Заказ': 'Order', 'Подано': 'Served', 'Ждёт вашего прихода': 'Waiting for your arrival',
+  'Пока ничего не заказано. Выберите блюда во вкладке «Меню».': 'Nothing ordered yet. Pick dishes in the Menu tab.',
+  'Итого по столу': 'Table total', 'Счёт': 'Bill', 'Ваша часть': 'Your share', 'К оплате': 'To pay',
+  'Как делим': 'How to split', 'Один счёт': 'One bill', 'Поровну': 'Evenly', 'Каждый за своё': 'Everyone pays for their own',
+  'Чаевые официанту': 'Tip for the waiter', 'Без чаевых': 'No tip', 'Как платите': 'How you pay',
+  'Наличными': 'Cash', 'Картой': 'Card', 'Позвать официанта со счётом': 'Call the waiter with the bill',
+  'Спасибо, что были у нас': 'Thank you for visiting', 'Карта гостя': 'Guest card', 'Карты гостя': 'Guest cards',
+  'Подарок ждёт вас': 'A gift is waiting for you', 'Оценить вечер': 'Rate your evening',
+  'Заказ ушёл на кухню. Следите в «Мой счёт».': 'Order sent to the kitchen. Follow it in My bill.',
+  'Официант уже знает.': 'The waiter knows.',
+  'деньги идут напрямую заведению': 'money goes directly to the venue',
+
+  /* сертификаты */
+  'Подарочный сертификат': 'Gift certificate', 'Сумма': 'Amount', 'Или своя сумма, ₸': 'Or your own amount, ₸',
+  'Оформление': 'Design', 'Классика': 'Classic', 'С днём рождения': 'Happy birthday', 'Для двоих': 'For two', 'Спасибо': 'Thank you',
+  'Кому': 'To', 'Пожелание': 'Message', 'От кого': 'From', 'Оформить сертификат': 'Get the certificate',
+  'Сертификат оформлен': 'Certificate created', 'Отправить в WhatsApp': 'Send on WhatsApp', 'Распечатать': 'Print',
+  'Ждёт оплаты': 'Awaiting payment', 'Действует': 'Valid', 'Сертификат не найден': 'Certificate not found',
+  'Купить сертификат': 'Buy a certificate'
+};
+
+var EN_RULES = [
+  [/(\d+)\s*(гость|гостя|гостей)/g, function (m, n) { return n + (n === '1' ? ' guest' : ' guests'); }],
+  [/(\d+)\s*(стол|стола|столов)/g, function (m, n) { return n + (n === '1' ? ' table' : ' tables'); }],
+  [/(\d+)\s*(визит|визита|визитов)/g, function (m, n) { return n + (n === '1' ? ' visit' : ' visits'); }],
+  [/(\d+)\s*мин\b/g, '$1 min'],
+  [/(\d+)\s+января/g, '$1 January'], [/(\d+)\s+февраля/g, '$1 February'], [/(\d+)\s+марта/g, '$1 March'],
+  [/(\d+)\s+апреля/g, '$1 April'], [/(\d+)\s+мая/g, '$1 May'], [/(\d+)\s+июня/g, '$1 June'],
+  [/(\d+)\s+июля/g, '$1 July'], [/(\d+)\s+августа/g, '$1 August'], [/(\d+)\s+сентября/g, '$1 September'],
+  [/(\d+)\s+октября/g, '$1 October'], [/(\d+)\s+ноября/g, '$1 November'], [/(\d+)\s+декабря/g, '$1 December'],
+  [/(^|\s)пн(\s|$)/g, '$1Mon$2'], [/(^|\s)вт(\s|$)/g, '$1Tue$2'], [/(^|\s)ср(\s|$)/g, '$1Wed$2'],
+  [/(^|\s)чт(\s|$)/g, '$1Thu$2'], [/(^|\s)пт(\s|$)/g, '$1Fri$2'], [/(^|\s)сб(\s|$)/g, '$1Sat$2'], [/(^|\s)вс(\s|$)/g, '$1Sun$2'],
+  [/(\d+) из (\d+)/g, '$1 of $2']
+];
+
 var I18N = (function () {
-  if (ORYN_LANG !== 'kz') return { apply: function () {} };
+  if (ORYN_LANG !== 'kz' && ORYN_LANG !== 'en') return { apply: function () {} };
+  var DICT = ORYN_LANG === 'en' ? EN : KZ, EXTRA = ORYN_LANG === 'en' ? EN_RULES : KZ_RULES;
 
   var LETTER = 'А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүІіҺһ';
-  var phrases = Object.keys(KZ).sort(function (a, b) { return b.length - a.length; });
+  var phrases = Object.keys(DICT).sort(function (a, b) { return b.length - a.length; });
   var rules = phrases.map(function (ru) {
     var safe = ru.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return [new RegExp('(^|[^' + LETTER + '])(' + safe + ')(?![' + LETTER + '])', 'gi'), KZ[ru], ru];
+    return [new RegExp('(^|[^' + LETTER + '])(' + safe + ')(?![' + LETTER + '])', 'gi'), DICT[ru], ru];
   });
 
   function translate(text) {
@@ -256,7 +407,7 @@ var I18N = (function () {
         return pre + r[1];
       });
     });
-    KZ_RULES.forEach(function (r) { out = out.replace(r[0], r[1]); });
+    EXTRA.forEach(function (r) { out = out.replace(r[0], r[1]); });
     return out;
   }
 
@@ -283,7 +434,7 @@ var I18N = (function () {
     try { walk(root || document.body); } finally { busy = false; }
   }
 
-  document.documentElement.lang = 'kk';
+  document.documentElement.lang = ORYN_LANG === 'en' ? 'en' : 'kk';
   document.addEventListener('DOMContentLoaded', function () {
     apply();
     new MutationObserver(function (list) {
@@ -305,6 +456,7 @@ function langSwitchHtml() {
   return '<span class="lang-switch" data-no-i18n>' +
     '<button type="button" data-lang="ru"' + (ORYN_LANG === 'ru' ? ' class="on"' : '') + '>RU</button>' +
     '<button type="button" data-lang="kz"' + (ORYN_LANG === 'kz' ? ' class="on"' : '') + '>ҚАЗ</button>' +
+    '<button type="button" data-lang="en"' + (ORYN_LANG === 'en' ? ' class="on"' : '') + '>EN</button>' +
   '</span>';
 }
 document.addEventListener('click', function (e) {

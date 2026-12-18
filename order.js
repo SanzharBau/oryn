@@ -455,6 +455,8 @@ var Order = (function () {
       if (payment === 'kaspi') { order.status = 'awaiting'; order.payDue = now + (cfg.payMin || 5) * 60000; }
       order.log = [{ status: order.status, at: now }];
       Preorders.upsert(venue.id, order);
+      if (window.TableService) TableService.ledgerAdd(venue.id, { kind: 'takeaway', phone: phone, name: name, amount: order.total, ref: order.id,
+        text: 'Навынос №' + order.number + ': ' + order.items.map(function (i) { return i.name + ' × ' + i.qty; }).join(', ') });
       save('last', order.id);
       save('history', cart.map(function (i) { return { name: i.name, qty: i.qty }; }));   // для «Повторить прошлый заказ»
       save('note', '');
