@@ -46,7 +46,7 @@ declare
 begin
   if not private.is_manager(p_venue) then raise exception 'forbidden'; end if;
   if jsonb_typeof(p) <> 'array' or jsonb_array_length(p) not between 1 and 40 then raise exception 'oryn_bad_menu'; end if;
-  if length(p::text) > 400000 then raise exception 'oryn_menu_too_big'; end if;
+  if length(p::text) > 2500000 then raise exception 'oryn_menu_too_big'; end if;
   create temp table if not exists _menu_rows (name text, price int) on commit drop;
   delete from _menu_rows;
   for sec in select * from jsonb_array_elements(p) loop
@@ -56,6 +56,13 @@ begin
     end if;
     for it in select * from jsonb_array_elements(sec->'items') loop
       if jsonb_typeof(it) <> 'object' or length(coalesce(it->>'name', '')) not between 1 and 80 then raise exception 'oryn_bad_dish'; end if;
+      -- фото: либо файл с сайта (media/…), либо маленький JPEG прямо в меню (до ~45 КБ)
+      if it ? 'photo' and not (
+           jsonb_typeof(it->'photo') = 'string'
+           and ((it->>'photo') ~ '^media/[A-Za-z0-9._/-]{1,120}$'
+             or ((it->>'photo') ~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$' and length(it->>'photo') <= 70000))) then
+        raise exception 'oryn_bad_photo';
+      end if;
       pr := nullif(regexp_replace(coalesce(it->>'price', ''), '\D', '', 'g'), '')::int;
       if pr is null or pr > 10000000 then raise exception 'oryn_bad_price'; end if;
       if exists (select 1 from _menu_rows where name = it->>'name') then raise exception 'oryn_duplicate_name'; end if;

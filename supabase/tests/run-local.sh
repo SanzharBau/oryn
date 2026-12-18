@@ -31,9 +31,16 @@ $P -d $DB -f "$SCHEMA" 2>/dev/null && echo "table-orders.sql: применилс
 cp ../menu-editor.sql "$SCHEMA"
 $P -d $DB -f "$SCHEMA" 2>/dev/null
 $P -d $DB -f "$SCHEMA" 2>/dev/null && echo "menu-editor.sql: применился дважды без ошибок"
+cp ../site-stats.sql "$SCHEMA"
+$P -d $DB -f "$SCHEMA" 2>/dev/null
+$P -d $DB -f "$SCHEMA" 2>/dev/null && echo "site-stats.sql: применился дважды без ошибок"
+cp ../hall-editor.sql "$SCHEMA"
+$P -d $DB -f "$SCHEMA" 2>/dev/null
+$P -d $DB -f "$SCHEMA" 2>/dev/null && echo "hall-editor.sql: применился дважды без ошибок"
 rm -f "$SCHEMA"
 psql -q -d $DB -f security.test.sql
 psql -q -d $DB -f hardening.test.sql
 psql -q -d $DB -f extras.test.sql
 psql -q -d $DB -f table-orders.test.sql
 psql -q -d $DB -f menu-editor.test.sql
+psql -q -d $DB -f stats-hall.test.sql

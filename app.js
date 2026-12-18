@@ -92,7 +92,7 @@ function getVenueId() {
 }
 
 function getVenue() {
-  return MenuOverride.apply(venues[getVenueId()]);
+  return HallOverride.apply(MenuOverride.apply(venues[getVenueId()]));
 }
 
 /* ============================================================================
@@ -151,6 +151,53 @@ var MenuOverride = (function () {
   function reset(venueId) { localStorage.removeItem(key(venueId)); }
   function isCustom(venueId) { return !!read(venueId); }
 
+  return { apply: apply, save: save, reset: reset, isCustom: isCustom };
+})();
+
+/* Свой план зала у заведения: столы, которые кафе поставило в редакторе hall-edit.html.
+   Стены, окна, бар и кухня остаются из venues.js, меняются только столы.
+   Демо: правки в этом браузере. Рабочий режим: в базе (venue_hall_get). */
+var HallOverride = (function () {
+  function key(id) { return 'oryn.hall.' + id; }
+  function read(id) { try { return JSON.parse(localStorage.getItem(key(id))); } catch (e) { return null; } }
+  function backend() {
+    var c = typeof ORYN_BACKEND !== 'undefined' ? ORYN_BACKEND : null;
+    return c && c.supabaseUrl && c.anonKey ? c : null;
+  }
+  function apply(venue) {
+    if (!venue || venue._hallChecked) return venue;
+    venue._hallChecked = true;
+    if (venue.hall && venue.hall.tables) {
+      venue.hallDefault = venue.hall.tables;
+      var saved = read(venue.id);
+      if (saved && Array.isArray(saved.tables) && saved.tables.length) venue.hall.tables = saved.tables;
+      window.addEventListener('DOMContentLoaded', function () { refresh(venue); });
+    }
+    return venue;
+  }
+  function refresh(venue) {
+    var c = backend();
+    if (!c || !window.fetch) return;
+    fetch(c.supabaseUrl.replace(/\/+$/, '') + '/rest/v1/rpc/venue_hall_get', {
+      method: 'POST',
+      headers: { 'apikey': c.anonKey, 'Authorization': 'Bearer ' + c.anonKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_venue: venue.id })
+    }).then(function (r) { return r.ok ? r.json() : undefined; }).then(function (tables) {
+      if (tables === undefined) return;
+      var have = read(venue.id);
+      var same = tables === null ? !have : (have && JSON.stringify(have.tables) === JSON.stringify(tables));
+      if (same) return;
+      if (tables === null) localStorage.removeItem(key(venue.id));
+      else localStorage.setItem(key(venue.id), JSON.stringify({ tables: tables, at: Date.now() }));
+      var mark = 'oryn.hall.reloaded.' + venue.id, sig = String(tables === null ? 'none' : JSON.stringify(tables).length);
+      if (sessionStorage.getItem(mark) === sig) return;
+      sessionStorage.setItem(mark, sig);
+      location.reload();
+    }).catch(function () {});
+  }
+  function save(id, tables) { localStorage.setItem(key(id), JSON.stringify({ tables: tables, at: Date.now() })); }
+  function reset(id) { localStorage.removeItem(key(id)); }
+  function isCustom(id) { return !!read(id); }
   return { apply: apply, save: save, reset: reset, isCustom: isCustom };
 })();
 
@@ -730,8 +777,9 @@ function renderSidebar(venue) {
   }
 
   var icons = '';
-  if (c.instagram) {
-    var nick = String(c.instagram).replace('@', '');
+  var nick = String(c.instagram || '').replace('@', '');
+  if (/^_*$/.test(nick)) nick = '';   // заглушка «@___» ссылкой не считается
+  if (nick) {
     icons += '<a href="https://instagram.com/' + esc(nick) + '" target="_blank" rel="noopener" ' +
                 'aria-label="Instagram">' + ICON_INSTAGRAM + '</a>';
   }
@@ -1418,6 +1466,7 @@ function updateDepositNote(venue) {
    preset — необязательно: { date, time, guests } с живой карты зала, чтобы гость
    не вводил второй раз то, что уже выбрал на плане. */
 function openBooking(table, preset) {
+  if (window.OrynVisits) { try { OrynVisits.track(getVenue().id, 'form'); } catch (e) {} }
   bookingTable = table;
   bookingMode = 'table';
   document.getElementById('bookingSubmit').textContent = 'Отправить заявку';
@@ -2416,6 +2465,7 @@ function initVenuePage(page) {
   renderSidebar(venue);         // меню под шапкой для телефона
   createBookingModal(venue);
   if (window.OrynInstall) OrynInstall.show();
+  if (window.OrynVisits && page !== 'owner') OrynVisits.track(venue.id, page);
 
   /* Кабинет владельца — рабочий экран, а не страница для гостей: без бегущей строки
      «Забронировать стол», без гостевых ссылок в подвале и без кнопок брони в углу. */

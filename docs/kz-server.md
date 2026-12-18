@@ -73,7 +73,7 @@ sudo ufw enable
 1. `supabase/schema.sql`
 2. `supabase/preorders.sql`
 3. `supabase/hardening.sql`
-   (дальше, если нужны: `preorder-extras.sql`, `guest-reschedule.sql`, `booking-pacing.sql`, `table-orders.sql` — заказы со стола до кухни, `menu-editor.sql` — редактор меню)
+   (дальше, если нужны: `preorder-extras.sql`, `guest-reschedule.sql`, `booking-pacing.sql`, `table-orders.sql` — заказы со стола до кухни, `menu-editor.sql` — редактор меню и фото блюд, `hall-editor.sql` — редактор плана зала, `site-stats.sql` — счётчики посещений)
 4. меню пилотного кафе: `node supabase/menu-to-sql.mjs <id>` → результат в SQL Editor
 5. Telegram: строка в `private.telegram` (см. docs/backend-setup.md)
 6. Turnstile: `insert into private.settings values ('turnstile_secret', '…')`

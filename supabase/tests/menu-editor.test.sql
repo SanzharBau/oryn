@@ -63,6 +63,18 @@ select t.run('пустое меню — отказ', 'manager',
 select t.run('не массив — отказ', 'manager', $q$ select public.venue_menu_put('circus', '{"a":1}') $q$, 'oryn_bad_menu');
 select t.eq('после отказов меню прежнее', (select price from public.menu_prices where venue_id = 'circus' and name = 'Борщ'), 3000);
 
+-- ---------------------------------------------------------------- ФОТО БЛЮД
+select t.run('маленькое фото-JPEG принимается', 'manager',
+  format($q$ select public.venue_menu_put('circus', %L::jsonb) $q$, t.menu('[{"name":"Борщ","price":"3000 ₸","photo":"data:image/jpeg;base64,/9j/4AAQSkZJRg=="}]')), '^ok:1$');
+select t.run('путь media/… принимается', 'manager',
+  format($q$ select public.venue_menu_put('circus', %L::jsonb) $q$, t.menu('[{"name":"Борщ","price":"3000 ₸","photo":"media/dish-burger.jpg"}]')), '^ok:1$');
+select t.run('javascript: в фото — отказ', 'manager',
+  format($q$ select public.venue_menu_put('circus', %L::jsonb) $q$, t.menu('[{"name":"Борщ","price":"3000 ₸","photo":"javascript:alert(1)"}]')), 'oryn_bad_photo');
+select t.run('внешний адрес в фото — отказ', 'manager',
+  format($q$ select public.venue_menu_put('circus', %L::jsonb) $q$, t.menu('[{"name":"Борщ","price":"3000 ₸","photo":"https://evil.example/x.jpg"}]')), 'oryn_bad_photo');
+select t.run('слишком большое фото — отказ', 'manager',
+  format($q$ select public.venue_menu_put('circus', %L::jsonb) $q$, t.menu('[{"name":"Борщ","price":"3000 ₸","photo":"data:image/jpeg;base64,' || repeat('A', 71000) || '"}]')), 'oryn_bad_photo');
+
 -- ---------------------------------------------------------------- ВЕРНУТЬ КАК БЫЛО
 select t.run('хостес меню не сбрасывает', 'hostess', $q$ select public.venue_menu_reset('circus') $q$, 'forbidden');
 select t.run('менеджер возвращает меню из venues.js', 'manager', $q$ select public.venue_menu_reset('circus') $q$, '^ok:1$');
