@@ -2396,11 +2396,18 @@ var OrynInstall = (function () {
   var deferred = null;
   var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
   var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.MSStream;
+  /* Внутри Instagram, WhatsApp, Telegram, Facebook поставить на экран нельзя — кнопку не показываем */
+  var inApp = /Instagram|FBAN|FBAV|WhatsApp|Telegram|Line\//i.test(navigator.userAgent);
 
   function show() {
     if (standalone) return;
-    var can = !!deferred || ios;
-    document.querySelectorAll('[data-install]').forEach(function (el) { el.hidden = !can; });
+    document.querySelectorAll('[data-install]').forEach(function (el) {
+      /* На iPhone у приложения с экрана «Домой» своя память, отдельная от Safari:
+         брони, сделанные в браузере, в нём не видны. Поэтому в «Мои брони»
+         на iPhone установку не предлагаем (data-install="no-ios"). */
+      var iosOk = ios && !inApp && el.getAttribute('data-install') !== 'no-ios';
+      el.hidden = !(deferred || iosOk);
+    });
   }
   function hint(el) {
     var box = document.getElementById('installHint');

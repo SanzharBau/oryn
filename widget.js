@@ -31,10 +31,13 @@
   var text = String(me.getAttribute('data-text') || 'Забронировать стол').slice(0, 40);
   var left = me.getAttribute('data-position') === 'left';
 
+  /* Для своей кнопки заведения (не ссылки): новая вкладка. С флагом noopener
+     window.open всегда возвращает null, поэтому отвязываем вкладку вручную. */
   function open(e) {
     if (e) e.preventDefault();
-    var w = window.open(url, '_blank', 'noopener');
-    if (!w) location.href = url;   // всплывающие окна запрещены — открываем здесь же
+    var w = window.open(url, '_blank');
+    if (w) { try { w.opener = null; } catch (x) {} }
+    else location.href = url;   // всплывающие окна запрещены — открываем здесь же
   }
 
   function mount() {
@@ -61,8 +64,7 @@
       'text-decoration:none', 'box-shadow:0 8px 24px rgba(0,0,0,.22)', 'max-width:calc(100vw - 40px)',
       'white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis'
     ].join(';'));
-    a.addEventListener('click', open);
-    document.body.appendChild(a);
+    document.body.appendChild(a);   // обычная ссылка target=_blank: открывается новая вкладка, сайт заведения остаётся
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
