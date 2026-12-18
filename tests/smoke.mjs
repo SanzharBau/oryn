@@ -108,6 +108,12 @@ await check('после первого визита главная и стран
   assert(/Нет интернета/.test(await p.evaluate(() => document.body.innerText)), 'личная ссылка взята из копии');
   await p.goto(BASE + 'group.html?x=1'); await p.waitForTimeout(400);
   await ctx.close();
+console.log('Узкий телефон (320 px): страница не уезжает вбок');
+for (const url of PAGES) await check('320 px ' + url, async () => {
+  const p = await page({ viewport: { width: 320, height: 640 } }); await open(p, url);
+  const w = await p.evaluate(() => Math.max(document.documentElement.scrollWidth, window.innerWidth));
+  assert(w <= 321, 'ширина ' + w + ' px — появляется прокрутка вбок');
+  await p.context().close();
 });
 
 console.log('Сценарии гостя');
