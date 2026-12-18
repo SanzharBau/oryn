@@ -3,6 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Карта зала, свободные столы и меню с фото. Выберите стол и забронируйте за минуту, без звонков.">
+  <!-- Превью ссылки в WhatsApp/Telegram/Instagram. Картинка — полный адрес: при переезде на свой домен поменять -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Orын">
+  <meta property="og:title" content="Бронь стола на Orын">
+  <meta property="og:description" content="Карта зала, свободные столы и меню с фото. Выберите стол и забронируйте за минуту, без звонков.">
+  <meta property="og:image" content="https://sanzharbau.github.io/oryn/media/home-wide.jpg">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#0C1E30">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
@@ -349,7 +357,7 @@
     var details = [
       { label: 'Адрес',        value: venue.contacts.address },
       { label: 'Время работы', value: venue.contacts.hours },
-      { label: 'Телефон',      value: venue.contacts.phone },
+      { label: 'Телефон',      value: venuePhone(venue) },   // заглушку «+7 (___)…» не показываем
       { label: 'Кухня',        value: venue.kitchen },
       { label: 'Средний чек',  value: venue.avgCheck },
       { label: 'Мест в зале',  value: hasHall(venue) ? seatsTotal + ' за ' + venue.hall.tables.length + ' столами' : 'Только навынос' }
@@ -417,11 +425,11 @@
         '<div class="map-stub">' +
           '<div class="icon">&#128506;</div>' +
           '<div class="addr">' + esc(contacts.address || venue.location) + '</div>' +
-          '<div class="note">Здесь появится карта проезда. Чтобы её включить, ' +
-            'вставьте ссылку в поле <b>mapEmbed</b> в venues.js.</div>' +
-          (contacts.map2gis
-            ? '<a class="btn" href="' + esc(contacts.map2gis) + '" target="_blank" rel="noopener">Открыть в 2ГИС</a>'
-            : '') +
+          /* Гостю — только адрес и кнопка 2ГИС. Карту включает поле mapEmbed в venues.js.
+             Нет своей ссылки map2gis — открываем поиск 2ГИС по адресу. */
+          '<a class="btn" href="' + esc(contacts.map2gis ||
+            'https://2gis.kz/search/' + encodeURIComponent(contacts.address || venue.location || venue.name)) +
+            '" target="_blank" rel="noopener">Открыть в 2ГИС</a>' +
         '</div>';
     }
 

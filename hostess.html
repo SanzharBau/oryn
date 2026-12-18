@@ -488,7 +488,7 @@
         if (b.guestReply === 'confirmed' && open) extra += ' <span class="hs-pill gok">гость подтвердил</span>';
         if (b.guestReply === 'cancelled') extra += ' <span class="hs-pill bad">отменил сам</span>';
         if (fb) extra += ' <span class="hs-pill star' + (fb.score <= 3 ? ' low' : '') + '">★ ' + fb.score + '</span>';
-        if (b.kind === 'banquet') extra = ' <span class="hs-pill bq">Банкет</span>' + extra;
+        if (b.kind === 'banquet') extra = ' <span class="hs-pill banq">Банкет</span>' + extra;
         if (b.offer) extra += ' <span class="hs-pill offer">' + esc(b.offer) + '</span>';
         if (b.source === 'site' && b.channel && b.channel !== 'direct') meta.push('пришёл из: ' + esc(channelName(b.channel)));
         /* Сумму депозита считает браузер гостя. Сверяем её с правилами заведения:

@@ -2647,7 +2647,7 @@ ul.a-list { list-style: square; }
 .hs-pill.dep  { background: #FFF3D6; color: #8A5E00; }
 .hs-pill.dep.paid { background: #E3F4EC; color: #11694C; }
 .hs-pill.dep.over { background: #FDE8E6; color: #B0322B; }
-.hs-pill.bq   { background: var(--red); color: #fff; }
+.hs-pill.banq { background: var(--red); color: #fff; }   /* не .bq — так называется сетка страницы банкетов */
 .hs-banquet { margin-top: 6px; padding: 6px 10px; background: var(--sand); color: var(--text); font-size: 14px; }
 
 @media (max-width: 1000px) {
