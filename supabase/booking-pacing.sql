@@ -7,6 +7,7 @@
 -- Хостес задаёт: «не больше N гостей с началом в одно окно 15 (или 30) минут».
 -- 0 = без лимита (по умолчанию). Лимит действует только на заявки и переносы
 -- гостей с сайта; сотрудник по телефону или «гости без брони» сажает сверх него.
+-- Банкеты не считаются. Компания больше лимита проходит в пустое окно.
 -- Гость видит только числа по окнам, без имён и телефонов.
 -- Отказ базы: oryn_pace_full (сайт показывает «нет мест на это время»).
 -- ============================================================================
@@ -85,16 +86,19 @@ grant execute on function public.booking_pace_put(text, int, int) to authenticat
 create or replace function private.booking_pace_guard() returns trigger
 language plpgsql security definer set search_path = public, private as $$
 declare
-  mx int; st int;
+  mx int; st int; used int;
 begin
   if coalesce(auth.jwt()->>'role', '') <> 'anon' then return new; end if;   -- сотрудник и SQL Editor без лимита
   if new.status not in ('new', 'confirmed') then return new; end if;          -- лист ожидания не считается
+  if new.kind = 'banquet' then return new; end if;                             -- банкет согласует менеджер
   if tg_op = 'UPDATE' and new.date = old.date and new.time = old.time and new.guests <= old.guests
      and old.status in ('new', 'confirmed', 'seated') then return new; end if;
   select max_guests, step_min into mx, st from public.booking_pace where venue_id = new.venue_id;
   if coalesce(mx, 0) = 0 then return new; end if;
   perform pg_advisory_xact_lock(hashtext('oryn:' || new.venue_id));   -- та же очередь, что у антиспама
-  if private.pace_used(new.venue_id, new.date, new.time, st, case when tg_op = 'UPDATE' then new.id end) + new.guests > mx then
+  used := private.pace_used(new.venue_id, new.date, new.time, st, case when tg_op = 'UPDATE' then new.id end);
+  -- компания больше лимита проходит в пустое окно — иначе ей не забронировать вовсе
+  if used > 0 and used + new.guests > mx then
     raise exception 'oryn_pace_full' using hint = 'На это время уже много гостей';
   end if;
   return new;

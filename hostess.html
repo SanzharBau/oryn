@@ -625,11 +625,13 @@
 
     /* Темп посадки: сколько гостей приходит в каждые 15 минут и лимит для заявок с сайта.
        Пик в 19:00 на 40 человек — кухня не успеет; лимит разводит гостей по соседним окнам. */
-    var paceCfg = null;
+    var paceCfg = null, paceReq = 0;
     function renderPace() {
       var host = document.getElementById('hsPace');
       if (!OrynStore.paceInfo) { host.hidden = true; return; }
-      OrynStore.paceInfo(venue.id, state.date).then(function (info) {
+      var my = ++paceReq, day = state.date;
+      OrynStore.paceInfo(venue.id, day).then(function (info) {
+        if (my !== paceReq || day !== state.date) return;   // дату уже переключили — ответ устарел
         var sig = state.date + JSON.stringify(info);
         if (sig === paceCfg) return;   // ничего не поменялось — не трогаем открытый список
         paceCfg = sig;

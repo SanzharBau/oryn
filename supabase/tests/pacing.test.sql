@@ -80,6 +80,11 @@ select t.run('в своём окне можно уменьшить число г
 select t.run('гость подтверждает бронь в полном окне — можно', 'anon',
   $q$select public.guest_respond('cccccccc-0000-0000-0000-000000000001', 'confirm')$q$, '^ok:1$');
 
+select t.run('банкет на 30 гостей в полное окно — проходит (согласует менеджер)', 'anon',
+  $q$insert into public.bookings (venue_id, date, time, guests, name, phone, consent_at, kind)
+     values ('circus', current_date + 1, '19:00', 30, 'Банкет', '+7 701 000 00 11', now(), 'banquet')$q$, '^ok:1$');
+select t.run('компания 12 > лимита 10 в пустое окно 21:00 — проходит', 'anon', t.guest('21:00', 12, 12), '^ok:1$');
+select t.run('после неё в 21:05 ещё 1 — отказ', 'anon', t.guest('21:05', 1, 13), 'oryn_pace_full');
 select t.run('шаг 30 минут: 19:00 и 19:15 теперь одно окно', 'hostess', $q$select public.booking_pace_put('circus', 20, 30)$q$, '^ok:1$');
 select t.run('шаг 30: 19:20 сверх 20 гостей — отказ',        'anon', t.guest('19:20', 1, 9), 'oryn_pace_full');
 select t.run('лимит снят (0) — снова проходит',              'hostess', $q$select public.booking_pace_put('circus', 0, 15)$q$, '^ok:1$');

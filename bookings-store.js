@@ -312,7 +312,7 @@ var OrynStore = (function () {
 
     if (!LIVE) {
       var list = demoAll();
-      if (booking.source === 'site' && booking.status === 'new') {
+      if (booking.source === 'site' && booking.status === 'new' && booking.kind !== 'banquet') {   // банкет согласует менеджер
         var pc = paceDemoAll()[booking.venueId] || {};
         var stp = pc.step === 30 ? 30 : 15;
         var same = list.filter(function (x) { return x.venueId === booking.venueId && x.date === booking.date; });
@@ -590,6 +590,8 @@ var OrynStore = (function () {
      (окно 15 или 30 минут). Когда окно заполнено, гость на сайте видит это время
      как «нет мест», а база не примет заявку (supabase/booking-pacing.sql).
      Сотрудник может посадить сверх лимита — лимит только для заявок с сайта.
+     Банкеты не считаются (их согласует менеджер). Компания больше лимита
+     проходит в пустое окно — иначе ей не забронировать вовсе.
      paceInfo → { max, step, used: { '19:00': 12, … } } — без имён и телефонов.
      ------------------------------------------------------------------------ */
   var PACE_KEY = 'oryn.pace';
@@ -633,7 +635,9 @@ var OrynStore = (function () {
   /* Поместятся ли guests гостей на time: true, если лимита нет или хватает мест */
   function paceFits(info, time, guests) {
     if (!info || !info.max || !time || time === 'now') return true;
-    return (info.used[paceBucket(time, info.step)] || 0) + (Number(guests) || 0) <= info.max;
+    var used = info.used[paceBucket(time, info.step)] || 0;
+    if (!used) return true;   // большая компания больше лимита: в пустое окно пускаем, иначе ей не забронировать вовсе
+    return used + (Number(guests) || 0) <= info.max;
   }
 
   /* Перенос брони гостем: новая дата, время, число гостей.
