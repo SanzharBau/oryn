@@ -113,6 +113,21 @@
         '<div class="gx-card"><div class="gx-icon">✦</div><h1>Заказ со стола не подключён</h1>' +
         '<p class="gx-muted">Отсканируйте QR-код на столе ещё раз или позовите официанта.</p>' +
         '<a class="btn" href="' + siteUrl('menu', { id: venue.id }) + '">Посмотреть меню</a></div>';
+    } else if (!PRE && hasHall(venue) && !hallTables(venue).some(function (t) { return t.id === TABLE; })) {
+      /* QR от стола, которого в зале уже нет (или ссылка с опечаткой): заказ не принимаем,
+         иначе он уйдёт «в никуда» и официант не найдёт гостя. */
+      var notFound = function () {
+        document.querySelector('.tb').innerHTML =
+          '<div class="gx-card"><div class="gx-icon">✦</div><h1>Стол не найден</h1>' +
+          '<p class="gx-muted">Такого стола в зале нет. Отсканируйте QR-код на своём столе ещё раз или позовите официанта.</p>' +
+          '<a class="btn" href="' + siteUrl('menu', { id: venue.id }) + '">Посмотреть меню</a></div>';
+      };
+      /* Рабочий режим: кафе могло только что добавить стол в редакторе, а у гостя ещё старый план.
+         Свежий план подтянется сам и страница перезагрузится (HallOverride), поэтому с отказом не спешим. */
+      if (typeof OrynStore !== 'undefined' && OrynStore.live) {
+        document.querySelector('.tb').innerHTML = '<div class="gx-card"><div class="gx-icon">✦</div><p class="gx-muted">Открываем стол…</p></div>';
+        setTimeout(notFound, 3500);
+      } else notFound();
     } else init();
 
     function init() {

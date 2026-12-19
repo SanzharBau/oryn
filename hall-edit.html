@@ -32,7 +32,10 @@
   <main class="he">
     <p class="me-intro" id="heIntro"></p>
     <div class="he-grid">
-      <div class="he-plan" id="hePlan"></div>
+      <div class="he-planwrap">
+        <div class="he-plan" id="hePlan"></div>
+        <p class="me-hint he-phone-hint">План больше экрана: листайте его пальцем по свободному месту, стол двигайте пальцем по столу.</p>
+      </div>
       <aside class="he-side" id="heSide" aria-live="polite"></aside>
     </div>
     <div class="he-actions">
@@ -111,6 +114,8 @@
           root.querySelectorAll('.fp-table').forEach(function (g) {
             g.classList.add('he-drag');
             g.addEventListener('pointerdown', function (e) { startDrag(e, g, root); });
+            /* палец на столе двигает стол, а не листает страницу (touch-action внутри SVG слушают не все браузеры) */
+            g.addEventListener('touchstart', function (e) { e.preventDefault(); }, { passive: false });
           });
         }
 

@@ -4045,3 +4045,14 @@ body.has-cart .action-bar { display: none; }
 .he-btns .bad { color: #B0322B; }
 .he-actions { margin-top: 12px; }
 @media (max-width: 820px) { .he-grid { grid-template-columns: 1fr; } }
+
+/* Нижняя панель редакторов: атрибут hidden должен её прятать (display:flex его перебивал) */
+.me-bar[hidden] { display: none; }
+/* План зала на телефоне: рисуем крупнее экрана и листаем вбок, иначе в стул не попасть пальцем.
+   Палец на столе двигает стол, палец на свободном месте листает план. */
+.he-plan { touch-action: pan-x pan-y; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.he-svg .he-drag { touch-action: none; }
+@media (max-width: 820px) { .he-plan svg { width: 860px; max-width: none; } }
+.he-planwrap { min-width: 0; }
+.he-phone-hint { display: none; margin-top: 8px; }
+@media (max-width: 820px) { .he-phone-hint { display: block; } }
