@@ -1,5 +1,11 @@
 /* Словарь английский: целая русская фраза → перевод. См. i18n.js. Тексты заведения (меню, описания) тоже здесь. */
 window.I18N_DICT_DATA = {
+"Открываем стол…": "Opening the table…",
+"Посмотреть меню": "View the menu",
+"Стол не найден": "Table not found",
+"Такого стола в зале нет. Отсканируйте QR-код на своём столе ещё раз или позовите официанта.": "There is no such table in the hall. Scan the QR code on your table again or call a waiter.",
+"Заказ со стола не подключён": "Table ordering is not set up",
+"Отсканируйте QR-код на столе ещё раз или позовите официанта.": "Scan the QR code on the table again or call a waiter.",
 "На это время уже много гостей — кухня не успеет приготовить всем вовремя.": "Lots of guests are already booked for this time — the kitchen won't keep up.",
 "Выбрать": "Choose",
 "На это время уже много гостей: кухня не успеет приготовить всем вовремя. Выберите время на 15–30 минут раньше или позже.": "Lots of guests are already booked for this time, so the kitchen won't keep up. Choose a time 15–30 minutes earlier or later.",

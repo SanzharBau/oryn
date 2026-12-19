@@ -382,7 +382,7 @@ await check('owner.html: владелец после входа видит ка�
 
 console.log('Заказ со стола до кухни');
 await check('демо: заказ → официант принял → кухня видит → «Готово» → официант видит → «Забрали» → подано', async () => {
-  const p = await page(); await open(p, 'table.html?id=circus&t=Е2');
+  const p = await page(); await open(p, 'table.html?id=circus&t=О7');
   await p.click('.tb-dish:not(.stopped) .tb-add >> nth=0');
   await p.click('#tbCartBtn'); await p.fill('#tbNote', 'без лука'); await p.click('#tbSend');
   await p.waitForSelector('#tbBill:not([hidden]) .tb-order');
@@ -393,12 +393,12 @@ await check('демо: заказ → официант принял → кухн
   await w.goto(BASE + 'waiter.html?id=circus'); await w.waitForTimeout(400);
   await w.click('[data-to="cooking"]');
   await k.waitForSelector('.kds-real [data-rready]', { timeout: 4000 });
-  assert((await k.textContent('.kds-real')).includes('Стол Е2') && (await k.textContent('.kds-real')).includes('без лука'), 'на кухне нет стола или пожелания');
+  assert((await k.textContent('.kds-real')).includes('Стол О7') && (await k.textContent('.kds-real')).includes('без лука'), 'на кухне нет стола или пожелания');
   await k.click('.kds-real [data-rready]');
   await k.waitForSelector('[data-rtaken]');
   await w.waitForFunction(() => document.getElementById('wtOrders').textContent.includes('Готово — забрать'), null, { timeout: 4000 });
   await k.click('[data-rtaken]');
-  await w.waitForFunction(() => !document.getElementById('wtOrders').textContent.includes('Е2'), null, { timeout: 4000 });
+  await w.waitForFunction(() => !document.getElementById('wtOrders').textContent.includes('О7'), null, { timeout: 4000 });
   await p.reload(); await p.waitForTimeout(400); await p.click('[data-tab="bill"]');
   assert((await p.textContent('#tbBill')).includes('Подано'), 'гость не видит «Подано»');
   assert(!p.errors.length && !w.errors.length && !k.errors.length, p.errors[0] || w.errors[0] || k.errors[0]);
@@ -695,6 +695,34 @@ await check('главная: нет придуманных статей, нет 
   assert(!(await p.textContent('body')).includes('Как живая карта зала меняет поведение'), 'старая статья на месте');
   assert(!(await p.$$eval('a', (as) => as.some((a) => /articlesHead/.test(a.getAttribute('href') || '')))), 'ссылка на статьи осталась');
   await p.context().close();
+});
+
+await check('QR от несуществующего стола: заказ не принимается, гостю понятный текст', async () => {
+  const p = await page(); await open(p, 'table.html?id=circus&t=ZZ9');
+  const t = await p.textContent('.tb');
+  assert(t.includes('Стол не найден'), 'нет текста «Стол не найден»');
+  assert(!(await p.$('#tbSend')) || !(await p.isVisible('#tbSend')), 'заказ с несуществующего стола доступен');
+  await open(p, 'table.html?id=circus&t=Д5');
+  assert(!(await p.textContent('.tb')).includes('Стол не найден'), 'настоящий стол не открылся');
+  assert(!p.errors.length, p.errors[0]); await p.context().close();
+});
+await check('редактор плана у кафе без зала: панель «Сохранить» скрыта; в кабинете нет «экран официанта появится»', async () => {
+  const p = await page(); await open(p, 'hall-edit.html?id=doner');
+  assert(!(await p.isVisible('#heBar')), 'панель сохранения видна у кафе без зала');
+  await open(p, 'owner.html?id=circus');
+  assert(!(await p.$$eval('.soon-item h4', (hs) => hs.some((h) => /Экран официанта/.test(h.textContent)))), 'устаревшая карточка осталась');
+  await p.context().close();
+});
+
+await check('рабочий режим: стол, добавленный кафе в редакторе, открывается у гостя по QR с первого захода', async () => {
+  const db = fakeTableDb(); const g = await liveCtx(db, false);
+  db.hall = [{ id: 'Новый1', seats: 4, shape: 'round', x: 500, y: 300, zone: 'center' }, { id: 'Д5', seats: 4, shape: 'rect', x: 200, y: 200 }];
+  await g.goto(BASE + 'table.html?id=circus&t=Новый1');
+  await g.waitForSelector('#tbActions', { state: 'visible', timeout: 9000 });
+  assert(!(await g.textContent('.tb')).includes('Стол не найден'), 'новый стол не открылся');
+  await g.goto(BASE + 'table.html?id=circus&t=ZZ9');
+  await g.waitForFunction(() => document.querySelector('.tb').textContent.includes('Стол не найден'), null, { timeout: 8000 });
+  await g.context().close();
 });
 
 await check('ни одного запроса к чужим серверам (кроме базы и карт)', async () => {
