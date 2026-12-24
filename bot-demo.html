@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Бот для броней — демо</title>
+<style>
+  body { margin: 0; font: 15px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #e9ebef; color: #1d1f24; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 16px; display: grid; grid-template-columns: 1fr 300px; gap: 16px; }
+  @media (max-width: 760px) { .wrap { grid-template-columns: 1fr; } }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .note { color: #5b6170; font-size: 13px; margin: 0 0 12px; }
+  .chat { background: #d6e4f0; border-radius: 12px; height: 62vh; min-height: 360px; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 82%; padding: 8px 11px; border-radius: 12px; white-space: pre-wrap; box-shadow: 0 1px 1px rgba(0,0,0,.08); }
+  .me { align-self: flex-end; background: #dcf8c6; }
+  .bot { align-self: flex-start; background: #fff; }
+  .bot.bad { border-left: 3px solid #c0392b; }
+  .bot.ok { border-left: 3px solid #2e8b57; }
+  .form { display: flex; gap: 8px; margin-top: 10px; }
+  .form input { flex: 1; padding: 11px 12px; border: 1px solid #b8bec9; border-radius: 10px; font: inherit; }
+  .form button, .chips button { padding: 10px 14px; border: 0; border-radius: 10px; background: #2d6cdf; color: #fff; font: inherit; cursor: pointer; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chips button { background: #fff; color: #2d6cdf; border: 1px solid #b8c7e6; padding: 6px 10px; font-size: 13px; }
+  .card { background: #fff; border-radius: 12px; padding: 14px; }
+  .card h2 { font-size: 14px; margin: 0 0 8px; }
+  .card ul { list-style: none; padding: 0; margin: 0; font-size: 13px; }
+  .card li { padding: 6px 0; border-bottom: 1px solid #eef0f4; }
+  .card small { color: #5b6170; }
+  .how { font-size: 13px; color: #3c4150; }
+  .how code { background: #f1f3f7; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <main>
+    <h1>Бот для администраторов: брони одной строкой</h1>
+    <p class="note">Демо. Бот в Telegram ещё не подключён: эта страница показывает ту же логику разбора и проверки, что будет в боте. Брони попадают в демо-хранилище сайта, как с обычной формы.</p>
+    <div class="chat" id="chat" aria-live="polite"></div>
+    <form class="form" id="f" autocomplete="off">
+      <input id="t" placeholder="Д5, 19:00, 4 чел, Айгерим 87071234567, согласен" aria-label="Сообщение боту">
+      <button type="submit">Отправить</button>
+    </form>
+    <div class="chips" id="chips"></div>
+  </main>
+  <aside>
+    <div class="card">
+      <h2>Как писать</h2>
+      <p class="how">Одна строка: <code>стол</code>, <code>время</code>, <code>число гостей</code>, <code>имя</code>, <code>телефон</code>, <code>согласен</code>.<br>
+      Пример: <code>О4, 18:30, 2 чел, Саят +7 701 404 88 12, согласен</code></p>
+      <p class="how">Слово «согласен» — гость дал согласие по телефону. Без него бронь не ставится.</p>
+      <p class="how">В ответах бота телефон скрыт, полностью он виден хостес в карточке гостя.</p>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h2>Брони на сегодня (без телефонов)</h2>
+      <ul id="list"><li><small>загрузка…</small></li></ul>
+    </div>
+  </aside>
+</div>
+
+<script src="venues.js"></script>
+<script src="config.js"></script>
+<script src="bookings-store.js"></script>
+<script src="bot-core.js"></script>
+<script>
+(function () {
+  var VENUE_ID = 'circus';
+  var venue = venues[VENUE_ID];
+  var chat = document.getElementById('chat');
+  var form = document.getElementById('f');
+  var input = document.getElementById('t');
+
+  function today() {
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  var DATE = today();
+
+  var tables = venue.hall.tables.map(function (t) { return { id: t.id, seats: t.seats, min: t.min || 0 }; });
+  var ctx = { venueId: VENUE_ID, date: DATE, tables: tables, store: OrynStore };
+
+  function add(text, who, cls) {
+    var d = document.createElement('div');
+    d.className = 'msg ' + who + (cls ? ' ' + cls : '');
+    d.textContent = text;
+    chat.appendChild(d);
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  function renderList() {
+    OrynStore.list(VENUE_ID, DATE).then(function (rows) {
+      var ul = document.getElementById('list');
+      var act = rows.filter(function (b) { return OrynStore.ACTIVE.indexOf(b.status) !== -1; })
+                    .sort(function (a, b) { return a.time < b.time ? -1 : 1; });
+      if (!act.length) { ul.innerHTML = '<li><small>броней пока нет</small></li>'; return; }
+      ul.innerHTML = '';
+      act.slice(0, 20).forEach(function (b) {
+        var li = document.createElement('li');
+        var src = b.source === 'bot' ? ' · бот' : '';
+        li.textContent = b.time + ' · стол ' + (b.tableId || '—') + ' · ' + b.guests + ' гост. · ' + b.name + src;
+        ul.appendChild(li);
+      });
+    });
+  }
+
+  function send(text) {
+    add(text, 'me');
+    input.value = '';
+    OrynBot.handle(text, ctx).then(function (r) {
+      add(r.reply, 'bot', r.ok ? 'ok' : 'bad');
+      if (r.ok) renderList();
+    }).catch(function (e) {
+      add('Не получилось сохранить: ' + e.message, 'bot', 'bad');
+    });
+  }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var text = input.value.trim();
+    if (text) send(text);
+  });
+
+  var examples = [
+    'Д5, 19:00, 4 чел, Айгерим 87071234567, согласен',
+    'О4, 18:30, 2 чел, Саят +7 701 404 88 12, согласен',
+    'Д5, 19:30, 4 чел, Мадина 87012223344, согласен',
+    'К1, 20:00, 6 чел, Руслан 87773334455',
+    'Д77, 19:00, 2 чел, Аружан 87001112233, согласен'
+  ];
+  var chips = document.getElementById('chips');
+  examples.forEach(function (ex) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = ex.length > 34 ? ex.slice(0, 34) + '…' : ex;
+    b.addEventListener('click', function () { input.value = ex; input.focus(); });
+    chips.appendChild(b);
+  });
+
+  add('Здравствуйте. Пишите бронь одной строкой: стол, время, число гостей, имя, телефон и слово «согласен». Например: Д5, 19:00, 4 чел, Айгерим 87071234567, согласен', 'bot');
+  renderList();
+})();
+</script>
+</body>
+</html>
