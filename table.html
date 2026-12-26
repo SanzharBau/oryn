@@ -133,6 +133,9 @@
       TableService.onChange(renderState);
       TableService.startSync(venue.id, { table: TABLE, booking: PRE ? PRE.id : '' });   // рабочий режим: заказы идут в базу
       setInterval(renderState, 15000);   // «официант идёт 3 мин»
+      window.addEventListener('oryn-call-rejected', function () {
+        toastTb('Не получилось позвать официанта. Позовите его, пожалуйста, голосом.');
+      });
 
       document.querySelectorAll('#tbTabs button').forEach(function (b) {
         b.addEventListener('click', function () { tab(b.getAttribute('data-tab')); });

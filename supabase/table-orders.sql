@@ -141,6 +141,18 @@ begin
            where venue_id = v_venue and table_id = v_table and created_at > now() - interval '10 minutes') >= 20 then
         raise exception 'oryn_limit_table';
       end if;
+      -- номер стола гость присылает сам, поэтому нужен и общий лимит на заведение
+      if (select count(*) from public.table_calls
+           where venue_id = v_venue and created_at > now() - interval '10 minutes') >= 60 then
+        raise exception 'oryn_limit_venue';
+      end if;
+      -- если кафе сохранило свой план зала (hall-editor.sql), вызов только с настоящего стола
+      if to_regclass('public.venue_hall') is not null then
+        if exists (select 1 from public.venue_hall h where h.venue_id = v_venue
+                    and not exists (select 1 from jsonb_array_elements(h.data) x where x->>'id' = v_table)) then
+          raise exception 'oryn_bad_table';
+        end if;
+      end if;
       d := jsonb_build_object('id', v_id, 'table', v_table, 'kind', c->>'kind', 'done', false,
                               'ts', (extract(epoch from now()) * 1000)::bigint);
     else

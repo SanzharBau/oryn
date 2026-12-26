@@ -257,6 +257,8 @@ window.I18N_DICT_DATA = {
 "Заказ не принят заведением. Позовите официанта.": "The venue could not accept the order. Please call a waiter.",
 "Заказ ушёл на кухню. Следите в «Мой счёт».": "Your order has gone to the kitchen. Track it in “My bill”.",
 "Официант уже знает.": "The waiter knows.",
+"Не получилось позвать официанта.": "Could not call the waiter.",
+"Позовите его, пожалуйста, голосом.": "Please call them directly.",
 "деньги идут напрямую заведению": "money goes directly to the venue",
 "Сумма": "Amount",
 "Или своя сумма, ₸": "Or your own amount, ₸",

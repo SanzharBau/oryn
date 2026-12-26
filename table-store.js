@@ -89,7 +89,9 @@ var TableService = (function () {
       if (!staff && pushed['o:' + o.id] !== undefined) return;       // гость заказ не правит
       send('o:' + o.id, JSON.stringify(o), o, 'order', function (why) { markRejected(venueId, o.id, why); });
     });
-    s.calls.forEach(function (c) { send('c:' + c.id, JSON.stringify(c), c, 'call'); });
+    s.calls.forEach(function (c) {
+      send('c:' + c.id, JSON.stringify(c), c, 'call', function () { dropCall(venueId, c.id); });
+    });
     if (staff) Object.keys(s.closed).forEach(function (t) {
       var key = 'x:' + t;
       if (pushed[key] === s.closed[t] || inflight[key]) return;
@@ -104,6 +106,15 @@ var TableService = (function () {
     s.orders.forEach(function (o) { if (o.id === id) { o.rejected = why; o.status = 'rejected'; } });
     saveLocal(venueId, s);
     fire();
+  }
+
+  /* Сервер не принял вызов: убрать его и сказать гостю, чтобы позвал голосом */
+  function dropCall(venueId, id) {
+    var s = load(venueId);
+    s.calls = s.calls.filter(function (c) { return c.id !== id; });
+    saveLocal(venueId, s);
+    fire();
+    window.dispatchEvent(new CustomEvent('oryn-call-rejected'));
   }
 
   /* Положить ответ сервера в локальный кэш */

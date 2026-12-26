@@ -133,6 +133,34 @@ select t.run('чужой сотрудник стол не закрывает', '
 select t.run('гость стол не закрывает', 'anon',
   $q$ select public.table_staff_put('{"kind":"close","venueId":"circus","table":"Д6","at":1}') $q$, 'permission denied|forbidden');
 
+-- ---------------------------------------------------------------- СПАМ ВЫЗОВАМИ
+delete from public.table_calls;
+insert into public.table_calls (id, venue_id, table_id, data)
+  select 'flood' || lpad(g::text, 4, '0'), 'circus', 'x' || g, '{}' from generate_series(1, 59) g;
+select t.run('лимит заведения: 60-й вызов проходит', 'anon',
+  $q$ select public.table_guest_put('{"kind":"call","venueId":"circus","call":{"id":"call0060","table":"Д5","kind":"waiter"}}') $q$, '^ok:1$');
+select t.run('лимит заведения: 61-й с выдуманного стола — отказ', 'anon',
+  $q$ select public.table_guest_put('{"kind":"call","venueId":"circus","call":{"id":"call0061","table":"zz","kind":"waiter"}}') $q$, 'oryn_limit_venue');
+select t.run('…а повтор уже принятого вызова проходит', 'anon',
+  $q$ select public.table_guest_put('{"kind":"call","venueId":"circus","call":{"id":"call0060","table":"Д5","kind":"waiter"}}') $q$, '^ok:1$');
+delete from public.table_calls;
+do $$ begin
+  if to_regclass('public.venue_hall') is null then
+    create table public.venue_hall (venue_id text primary key, data jsonb not null);
+    create temp table _hall_stub (x int);
+  end if;
+end $$;
+insert into public.venue_hall (venue_id, data) values ('circus', '[{"id":"Д5"}]');
+select t.run('свой план зала: вызов с настоящего стола проходит', 'anon',
+  $q$ select public.table_guest_put('{"kind":"call","venueId":"circus","call":{"id":"call0070","table":"Д5","kind":"waiter"}}') $q$, '^ok:1$');
+select t.run('свой план зала: вызов с несуществующего стола — отказ', 'anon',
+  $q$ select public.table_guest_put('{"kind":"call","venueId":"circus","call":{"id":"call0071","table":"zz","kind":"waiter"}}') $q$, 'oryn_bad_table');
+delete from public.venue_hall where venue_id = 'circus';
+delete from public.table_calls;
+do $$ begin
+  if to_regclass('pg_temp._hall_stub') is not null then drop table public.venue_hall; end if;
+end $$;
+
 -- ---------------------------------------------------------------- ИТОГ
 \o
 \pset format unaligned
